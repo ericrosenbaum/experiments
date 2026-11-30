@@ -1,10 +1,11 @@
 // Runs the world: every module Claude wrote, plus the drawing of the canvas.
-// It lives in a Web Worker so that generated code has no page, no network and
+// It lives in a Web Worker so that generated code has no page, no network
+// (beyond ctx.ai, which the page relays to the server's small model) and
 // no camera access of its own, and so that a loop that never ends freezes only
 // this thread (the page notices the missing pongs and replaces it).
 //
 // The page feeds it video frames, other players' state and this player's
-// input; it sends back this player's state, the shared state (if host),
+// input and speech; it sends back this player's state, the shared state (if host),
 // which camera features the modules need, and errors.
 import { WORLD, SEATS } from './primitives.js';
 
@@ -12,6 +13,7 @@ const post = self.postMessage.bind(self);
 const listen = self.addEventListener.bind(self);
 const raf = self.requestAnimationFrame?.bind(self);
 const timer = self.setInterval.bind(self);
+const later = self.setTimeout.bind(self);
 
 for (const name of ['fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'importScripts', 'indexedDB', 'caches',
   'Worker', 'SharedWorker', 'BroadcastChannel', 'WebTransport', 'RTCPeerConnection', 'postMessage',
@@ -26,6 +28,10 @@ for (const name of ['fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'impo
 const { W, H } = WORLD;
 const MAX_VARS = 8_000; // characters of JSON
 const MAX_SHARED = 30_000;
+const AI_MAX_PROMPT = 2000;
+const AI_MAX_SYSTEM = 1000;
+const AI_AT_ONCE = 3;
+const AI_WAIT_MS = 30_000;
 
 let g = null;
 let meId = null;
@@ -42,6 +48,8 @@ const rects = new Map(); // id -> {x, y, w, h, crop, matrix}
 const keys = Object.create(null);
 let pressedNow = Object.create(null);
 const pointer = { x: W / 2, y: H / 2, down: false };
+let phase = null; // which hook is running: 'setup', 'control', 'simulate', 'draw', or null between frames
+let cutoutBroken = false; // background removal could not load, so show whole pictures instead
 
 const KEY_ALIASES = { space: ' ', spacebar: ' ', up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight', enter: 'Enter' };
 const normKey = (k) => {
@@ -66,11 +74,15 @@ const ctx = {
   drawVideo,
   videoRect: (p) => { const r = p && rects.get(p.id); return r ? { x: r.x, y: r.y, w: r.w, h: r.h } : null; },
   toWorld,
+  ai,
 };
 
 function drawVideo(g2, p, x, y, w, h, opts = {}) {
   if (!p || !g2) return null;
-  const src = (opts.cutout && cutouts.get(p.id)) || frames.get(p.id);
+  if (!opts || typeof opts !== 'object') opts = {};
+  const frame = frames.get(p.id);
+  // A cutout that has not arrived yet draws nothing for a moment, not the whole room.
+  const src = opts.cutout && !cutoutBroken ? (cutouts.get(p.id) ?? (frame ? 'wait' : null)) : frame;
   const sa = src ? src.width / src.height : 4 / 3;
   w = Number(w) || 320;
   h = Number(h) || w / sa;
@@ -79,16 +91,21 @@ function drawVideo(g2, p, x, y, w, h, opts = {}) {
   const crop = sa > da ? { x: (1 - da / sa) / 2, y: 0, w: da / sa, h: 1 } : { x: 0, y: (1 - sa / da) / 2, w: 1, h: sa / da };
   const r = { x: x - w / 2, y: y - h / 2, w, h, crop, matrix: g2.getTransform() };
   rects.set(p.id, r);
+  if (src === 'wait') return r;
   if (!src) {
-    if (!opts.cutout) {
-      g2.fillStyle = '#1d1d24';
-      g2.fillRect(r.x, r.y, w, h);
-      g2.fillStyle = '#8a8a99';
-      g2.font = `600 ${Math.round(Math.min(w, h) * 0.4)}px system-ui, sans-serif`;
-      g2.textAlign = 'center';
-      g2.textBaseline = 'middle';
-      g2.fillText((p.name || '?')[0].toUpperCase(), x, y);
-    }
+    // No camera: their initial, on a card or (for cutouts) a disc.
+    const d = Math.min(w, h);
+    g2.save();
+    g2.fillStyle = '#1d1d24';
+    g2.beginPath();
+    if (opts.cutout) g2.arc(x, y, d * 0.3, 0, 7); else g2.rect(r.x, r.y, w, h);
+    g2.fill();
+    g2.fillStyle = '#8a8a99';
+    g2.font = `600 ${Math.round(d * (opts.cutout ? 0.28 : 0.4))}px system-ui, sans-serif`;
+    g2.textAlign = 'center';
+    g2.textBaseline = 'middle';
+    g2.fillText((p.name || '?')[0].toUpperCase(), x, y);
+    g2.restore();
     return r;
   }
   // Everyone is shown mirrored, the way people expect to see themselves, and
@@ -111,6 +128,44 @@ function toWorld(p, pt) {
   return { x: m.a * lx + m.c * ly + m.e, y: m.b * lx + m.d * ly + m.f };
 }
 
+// ---- ctx.ai -------------------------------------------------------------
+
+// Each question goes page -> server -> small model and back. Limits here keep
+// a careless module (asking every frame, say) from flooding the server, which
+// has its own limits too.
+const aiWaiting = new Map(); // id -> resolve
+const aiAnswers = new Map(); // system + prompt -> Promise, so asking again is free
+let aiSeq = Math.floor(Math.random() * 1e9);
+
+function ai(prompt, opts) {
+  if (phase === 'draw' || phase === 'setup') throw new Error(`ctx.ai cannot be called from ${phase === 'draw' ? 'draw' : 'module setup'}; call it from control or simulate and keep the answer in me.vars or ctx.shared`);
+  prompt = String(prompt ?? '');
+  const system = String(opts?.system ?? '');
+  if (!prompt.trim() || prompt.length > AI_MAX_PROMPT || system.length > AI_MAX_SYSTEM) return Promise.resolve(null);
+  const key = `${system}\u0000${prompt}`;
+  const known = aiAnswers.get(key);
+  if (known) return known;
+  if (aiWaiting.size >= AI_AT_ONCE) return Promise.resolve(null);
+  const id = ++aiSeq;
+  const answer = new Promise((resolve) => {
+    const done = (text) => {
+      if (!aiWaiting.delete(id)) return;
+      // A failure is remembered briefly, so a module that asks again at once does not hammer the server.
+      if (text == null) later(() => { if (aiAnswers.get(key) === answer) aiAnswers.delete(key); }, 5000);
+      resolve(text);
+    };
+    aiWaiting.set(id, done);
+    later(() => done(null), AI_WAIT_MS);
+  });
+  aiAnswers.set(key, answer);
+  if (aiAnswers.size > 80) aiAnswers.delete(aiAnswers.keys().next().value);
+  post({ type: 'ai', id, prompt, system });
+  return answer;
+}
+
+// A callback on an ai() promise that throws would otherwise vanish silently.
+listen('unhandledrejection', (ev) => { ev.preventDefault(); fail(null, ev.reason); });
+
 // ---- modules ------------------------------------------------------------
 
 function fail(m, err) {
@@ -120,12 +175,15 @@ function fail(m, err) {
 
 function instantiate(name, code) {
   const m = { name, code, hooks: {}, layer: 0, dead: false };
+  const before = phase;
+  phase = 'setup';
   try {
     const hooks = new Function('ctx', `"use strict";\n${code}`)(ctx);
     if (!hooks || typeof hooks !== 'object') throw new Error('did not return an object of hooks');
     m.hooks = hooks;
     m.layer = Number(hooks.layer) || 0;
   } catch (err) { fail(m, err); }
+  phase = before;
   return m;
 }
 
@@ -143,11 +201,13 @@ function setProgram(next) {
 }
 
 function run(hook, ...args) {
+  phase = hook;
   for (const m of sorted) {
     const fn = m.hooks[hook];
     if (m.dead || typeof fn !== 'function') continue;
     try { fn(...args); } catch (err) { fail(m, err); }
   }
+  phase = null;
 }
 
 // ---- players ------------------------------------------------------------
@@ -166,7 +226,7 @@ function setRoster(m) {
     let p = players.get(id);
     if (!p) {
       const [x, y] = SEATS[slot % SEATS.length];
-      p = { id, name, x, y, scale: 1, vars: {}, hands: [], face: null, pose: null, hasVideo: false };
+      p = { id, name, x, y, scale: 1, vars: {}, hands: [], face: null, pose: null, hasVideo: false, speech: { text: '', final: true, n: 0, age: 1e6 } };
       players.set(id, p);
     }
     p.name = name;
@@ -184,6 +244,16 @@ function applyState(p, s, snap) {
   p.face = s.face ?? null;
   p.pose = s.pose ?? null;
   p.hasVideo = !!s.hasVideo;
+  if (s.speech && typeof s.speech === 'object') setSpeech(p, s.speech.text, s.speech.final, s.speech.n);
+}
+
+// age is counted on each computer from when the words last changed here.
+function setSpeech(p, text, final, n) {
+  text = String(text ?? '').slice(0, 300);
+  n = Number(n) || 0;
+  const was = p.speech;
+  if (was.text === text && was.n === n && was.final === !!final) return;
+  p.speech = { text, final: !!final, n, age: was.text === text && was.n === n ? was.age : 0 };
 }
 
 // ---- the frame ----------------------------------------------------------
@@ -201,6 +271,7 @@ function tick() {
   ctx.t = (t - t0) / 1000;
   ctx.dt = dt;
   const me = players.get(meId);
+  for (const p of list) p.speech.age += dt;
 
   // Ease the others towards their latest reported positions.
   const k = 1 - Math.exp(-dt * 18);
@@ -230,6 +301,7 @@ function tick() {
     g.reset();
     g.fillStyle = '#000';
     g.fillRect(0, 0, W, H);
+    phase = 'draw';
     for (const m of sorted) {
       const fn = m.hooks.draw;
       if (m.dead || typeof fn !== 'function') continue;
@@ -237,6 +309,7 @@ function tick() {
       try { fn(ctx, g); } catch (err) { fail(m, err); }
       g.restore();
     }
+    phase = null;
   }
   pressedNow = Object.create(null);
 
@@ -251,7 +324,8 @@ function publish(me) {
     let vars = '{}';
     try { vars = JSON.stringify(me.vars) ?? '{}'; } catch { vars = null; }
     if (vars == null || vars.length > MAX_VARS) { fail(null, 'me.vars must be a small plain JSON object'); me.vars = {}; vars = '{}'; }
-    post({ type: 'me', x: Math.round(me.x * 10) / 10, y: Math.round(me.y * 10) / 10, scale: Math.round(me.scale * 1000) / 1000, vars });
+    const { text, final, n } = me.speech;
+    post({ type: 'me', x: Math.round(me.x * 10) / 10, y: Math.round(me.y * 10) / 10, scale: Math.round(me.scale * 1000) / 1000, vars, speech: { text, final, n } });
   }
   if (ctx.isHost) {
     let json = null;
@@ -294,6 +368,18 @@ listen('message', (ev) => {
       if (me) { me.hands = m.hands ?? []; me.face = m.face ?? null; me.pose = m.pose ?? null; me.hasVideo = !!m.hasVideo; }
       break;
     }
+    case 'speech': {
+      // What this person is saying: interim words as they come, then the finished sentence.
+      const me = players.get(meId);
+      if (!me) break;
+      const text = String(m.text ?? '').trim();
+      if (!text) break;
+      const s = me.speech;
+      setSpeech(me, text, m.final, s.final ? s.n + 1 : s.n); // words after a finished sentence start the next one
+      break;
+    }
+    case 'ai': aiWaiting.get(m.id)?.(typeof m.text === 'string' && m.text ? m.text : null); break;
+    case 'cutoutbroken': cutoutBroken = !!m.broken; break;
     case 'key': {
       const k = normKey(m.key);
       if (m.down) { if (!keys[k]) pressedNow[k] = true; keys[k] = true; } else delete keys[k];

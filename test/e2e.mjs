@@ -59,6 +59,13 @@ try {
   const status = (page, text, timeout = 15000) => page.waitForFunction((t) => window.__wc.status.includes(t), text, { timeout }).then(() => true, () => false);
   const shot = async (name) => { if (process.env.SHOTS) for (const [n, p] of [['a', a], ['b', b]]) await p.screenshot({ path: path.join(process.env.SHOTS, `${name}-${n}.png`) }); };
 
+  // 0. A new world shows people as cutouts, with tracking loaded before the call began.
+  check(await a.evaluate(() => window.__wc.needs.includes('cutout')), 'a new world asks for background removal');
+  check(await a.waitForFunction(() => window.__wc.cutouts > 3, null, { timeout: 15000 }).then(() => true, () => false), 'cutouts are being made');
+  // The fake camera has no person in it, so switch to whole pictures for the pixel checks below.
+  await ask(a, 'show the whole camera');
+  check(await status(b, 'Whole camera'), 'the videos can be switched back to whole pictures');
+
   // 1. Each sees the other's camera (fake camera: a bright test pattern).
   await sleep(2500);
   check(lit(await pixel(a, 530, 450)), 'Ana sees her own video');
@@ -120,6 +127,45 @@ try {
   await a.click('#undo'); // takes back the bar
   await sleep(600);
   check(near(await pixel(b, 800, 20), FIELD), 'undo removed the bar for Ben', String(await pixel(b, 800, 20)));
+
+  // 8a. A change in several pieces lands piece by piece, and one undo takes it all back.
+  const SKY = [0, 200, 255], SUN = [255, 230, 0];
+  await ask(a, 'make a park');
+  let partial = false, pills = false;
+  for (let i = 0; i < 80 && !(await status(b, 'Park is in', 1)); i++) {
+    const [sky, sun] = [await pixel(b, 20, 20), await pixel(b, 1460, 100)];
+    if (near(sky, SKY) && !near(sun, SUN)) partial = true;
+    if (await b.evaluate(() => window.__wc.steps.some((s) => s.state === 'done') && window.__wc.steps.some((s) => s.state === 'writing'))) pills = true;
+    await sleep(40);
+  }
+  check(partial, 'the sky was on screen before the sun had been written');
+  check(pills, 'the progress pills showed one piece done and another being written');
+  await sleep(300);
+  check(near(await pixel(b, 1460, 100), SUN), 'all three pieces of the park arrived', String(await pixel(b, 1460, 100)));
+  await a.click('#undo');
+  await status(a, 'Undone');
+  await sleep(400);
+  check(near(await pixel(b, 20, 20), FIELD) && near(await pixel(b, 1460, 100), FIELD), 'one undo took back the whole park');
+
+  // 8b. Hand-gesture code (the prompt's own example) runs cleanly and turns hand tracking on.
+  await ask(b, 'let me grab the ball by pinching');
+  check(await status(a, 'Pinch the ball'), 'the pinch-to-grab example landed');
+  await sleep(1200);
+  check(await a.evaluate(() => window.__wc.kind === 'done' && window.__wc.needs.includes('hands')), 'it runs without errors and asks for hand tracking');
+  await a.click('#undo');
+  await status(a, 'Undone');
+
+  // 8c. World code hears speech and asks the small model (the prompt's speech-bubble example).
+  await ask(a, 'add a speech bubble');
+  await status(a, 'Speech bubbles');
+  await a.evaluate(() => window.__wc.say('hello there'));
+  check(await a.waitForFunction(() => window.__wc.aiCalls === 1, null, { timeout: 5000 }).then(() => true, () => false), "Ana's words went to the small model once");
+  await sleep(500);
+  check(await centre(b, [255, 255, 255]), "Ben sees Ana's speech bubble");
+  check(await a.evaluate(() => window.__wc.kind === 'done'), 'the bubble code runs without errors');
+  await shot('8c-bubble');
+  await a.click('#undo');
+  await status(a, 'Undone');
 
   // 9. Speech path: chatter is ignored, a request is acted on.
   const v0 = await a.evaluate(() => window.__wc.version);

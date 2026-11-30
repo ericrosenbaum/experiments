@@ -13,18 +13,19 @@
   <section id="lobby">
     <form id="join">
       <h1>worldchat</h1>
-      <p>A video call in a world you change by talking. Say what you want to see: "make my video a circle", "put us on a soccer field", "give everyone sunglasses".</p>
+      <p>A video call in a world you change by talking. Say what you want to see: "put us in outer space", "give me a ball I can grab by pinching", "show what I say in a speech bubble".</p>
       <label for="name">Your name</label>
       <input id="name" maxlength="20" autocomplete="off" required>
       <button type="submit">Join with camera and mic</button>
+      <div id="loading" role="status" hidden><span class="spinner" aria-hidden="true"></span><span id="loadtext">Getting ready</span></div>
       <p class="fine">Everything said in the room is transcribed and sent to Claude so it can hear requests. Works in Chrome. Share this page's address to invite friends.</p>
     </form>
   </section>
 
   <footer id="bar" hidden>
     <div id="lines">
-      <div id="status" data-kind="idle">Say what you want to change.</div>
-      <div id="heard"></div>
+      <div class="row"><span id="dot" data-kind="idle" aria-hidden="true"></span><span id="status" data-kind="idle">Say what you want to change.</span><span id="steps"></span></div>
+      <div class="row"><span id="heard"></span><span id="info"></span></div>
     </div>
     <form id="ask">
       <input id="text" placeholder="or type a change" autocomplete="off" maxlength="400">

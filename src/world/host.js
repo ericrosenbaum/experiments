@@ -6,7 +6,7 @@ const PING_MS = 1000;
 const STUCK_MS = 3500;
 
 export class WorldHost {
-  // on: {me(state), shared(json), needs(list), error({version, module, message})}
+  // on: {me(state), shared(json), needs(list), error({version, module, message}), ai({id, prompt, system})}
   constructor(container, on) {
     this.container = container;
     this.on = on;
@@ -48,6 +48,7 @@ export class WorldHost {
     if (this.roster) w.postMessage(this.roster);
     if (this.meState) w.postMessage({ type: 'seed', s: this.meState });
     w.postMessage({ type: 'shared', s: this.shared, force: true });
+    if (this.cutoutBroken) w.postMessage({ type: 'cutoutbroken', broken: true });
     if (this.program) w.postMessage({ type: 'program', ...this.program });
     this.onCanvas?.(canvas);
   }
@@ -57,10 +58,11 @@ export class WorldHost {
     this.answered = true;
     switch (m.type) {
       case 'pong': this.lastPong = performance.now(); break;
-      case 'me': this.meState = { x: m.x, y: m.y, scale: m.scale, vars: JSON.parse(m.vars) }; this.on.me(this.meState); break;
+      case 'me': this.meState = { x: m.x, y: m.y, scale: m.scale, vars: JSON.parse(m.vars), speech: m.speech }; this.on.me(this.meState); break;
       case 'shared': this.shared = JSON.parse(m.json); this.on.shared(m.json); break;
       case 'needs': this.on.needs(m.needs); break;
       case 'error': this._report(m); break;
+      case 'ai': this.on.ai(m); break;
     }
   }
 
@@ -110,6 +112,11 @@ export class WorldHost {
     this.programAt = performance.now();
     if (!this.worker || !this.answered || this.programAt - this.lastPong < 1.5 * PING_MS) this.suspect = program;
     this.send({ type: 'program', ...program });
+  }
+
+  setCutoutBroken(broken) {
+    this.cutoutBroken = broken;
+    this.send({ type: 'cutoutbroken', broken });
   }
 
   setShared(s, force = false) {
