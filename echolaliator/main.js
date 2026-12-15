@@ -28,7 +28,7 @@ const ORDER = ['duration', 'similar', 'opposite', 'meaning', 'pattern', 'pitch',
 const SETTINGS = [
   { key: 'minDur', label: 'Ignore sounds shorter than', min: 0.1, max: 1, step: 0.05, unit: ' s' },
   { key: 'minLoud', label: 'Ignore sounds that never get this far above the mic threshold', min: 0, max: 20, step: 1, unit: ' dB' },
-  { key: 'pause', label: 'How long you pause before it answers', min: 0.2, max: 2, step: 0.05, unit: ' s' },
+  { key: 'pause', label: 'How long a silence ends your phrase (and it answers)', min: 0.2, max: 2, step: 0.05, unit: ' s' },
   { key: 'variety', label: 'Variety: choose among its best N matches', min: 1, max: 8, step: 1, unit: '' },
   { key: 'reps', label: 'How many times round a loop goes (a fill ends the last one)', min: 1, max: 16, step: 1, unit: '×' },
   { key: 'rhythm', label: 'How steady a rhythm must be before it joins in (1 = metronome)', min: 0.8, max: 1, step: 0.01, unit: '' },
@@ -36,8 +36,8 @@ const SETTINGS = [
   { key: 'headphones', label: 'I am wearing headphones (keep listening while it plays)', check: true },
   { key: 'voiceCommands', label: 'Obey voice commands', check: true },
 ];
-const DEFAULTS = { mode: 'duration', threshold: -40, minDur: 0.3, minLoud: 6, pause: 0.6, variety: 3, rhythm: 0.95, reps: 4, autoPattern: true, headphones: false, voiceCommands: true, showHow: true, showCheat: true };
-const STORE = 'echolaliator-v2'; // bump when defaults change, so old saved settings do not linger
+const DEFAULTS = { mode: 'duration', threshold: -40, minDur: 0.3, minLoud: 6, pause: 0.2, variety: 3, rhythm: 0.95, reps: 4, autoPattern: true, headphones: false, voiceCommands: true, showHow: true, showCheat: true };
+const STORE = 'echolaliator-v3'; // bump when defaults change, so old saved settings do not linger
 const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem(STORE) || '{}'));
 const save = () => localStorage.setItem(STORE, JSON.stringify(S));
 
