@@ -126,29 +126,67 @@ export function choose(mode, query, bank, opt) {
 }
 
 // ---------- rhythm patterns ----------
-// Keep your rhythm, swap in sounds from the bank: one slice (the audio from
-// one onset to the next) per hit, looped at the tempo found in your phrase.
-export function buildPattern(query, bank) {
-  const period = query.period || 0.5;
-  const grid = period / 4;
-  const first = query.onsets[0];
-  const steps = [...new Set(query.onsets.map((t) => Math.round((t - first) / grid)))];
-  const beats = Math.max(2, Math.ceil((steps[steps.length - 1] + 1) / 4));
-  const loopLen = beats * period;
+// A loop in 4/4 at the tempo of your phrase, in layers:
+//   kick, snare, hat: one note each from the memory (the darkest, a noisy one,
+//     the brightest), played in a stock drum pattern;
+//   your rhythm: the rhythm you just played, each hit a different note;
+//   fill: a run of notes on the last beat of the last bar.
+// Steps are sixteenth notes: 16 to a bar.
+const KICKS = [[0, 4, 8, 12], [0, 8], [0, 6, 8], [0, 3, 8, 11], [0, 8, 10]];
+const SNARES = [[4, 12], [4, 12], [4, 12, 15], [4, 7, 12]];
+const HATS = [[0, 2, 4, 6, 8, 10, 12, 14], [2, 6, 10, 14], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], [0, 2, 3, 4, 6, 8, 10, 11, 12, 14]];
+const FILLS = [[12, 13, 14, 15], [12, 14, 15], [10, 12, 13, 14, 15], [13, 14, 15]];
+const any = (a) => a[Math.floor(Math.random() * a.length)];
 
-  const slices = [];
+export function buildPattern(query, bank, reps = 4) {
+  const period = query.period || 0.5, step = period / 4;
+
+  const pool = [];
   for (const p of bank) {
     if (p.id === query.id && bank.length > 2) continue;
-    p.onsets.forEach((t, i) => {
-      const end = i + 1 < p.onsets.length ? p.onsets[i + 1] : p.duration;
-      if (end - t > 0.05) slices.push({ phrase: p, offset: t, dur: end - t });
-    });
+    for (const s of p.slices) if (s.dur > 0.05) pool.push({ phrase: p, ...s });
   }
-  if (!slices.length) return null;
-  const events = steps.map((s, i) => {
-    const sl = slices[Math.floor(Math.random() * slices.length)];
-    const next = i + 1 < steps.length ? steps[i + 1] * grid : loopLen;
-    return { t: s * grid, ...sl, dur: Math.min(sl.dur, (next - s * grid) * 1.5) };
-  });
-  return { period, loopLen, events, bpm: Math.round(60 / period) };
+  if (!pool.length) return null;
+
+  // cast the drum kit from what is there, relative to the rest of the pool
+  const byBright = [...pool].sort((a, b) => a.centroid - b.centroid);
+  const q = Math.max(1, Math.ceil(pool.length / 4));
+  const kick = any(byBright.slice(0, q)), hat = any(byBright.slice(-q));
+  const mid = byBright.slice(q, byBright.length - q);
+  const noisy = (mid.length ? mid : byBright).sort((a, b) => b.flat - a.flat);
+  const snare = any(noisy.slice(0, Math.max(1, Math.ceil(noisy.length / 3))));
+
+  // your rhythm, snapped to sixteenths, at most two bars
+  const first = query.onsets[0];
+  const lead = [...new Set(query.onsets.map((t) => Math.round((t - first) / step)))].filter((s) => s < 32);
+  const leadBars = lead[lead.length - 1] >= 16 ? 2 : 1;
+  const pitched = pool.filter((s) => s.pitch != null);
+  const leadSounds = lead.map(() => any(pitched.length ? pitched : pool));
+
+  const bars = reps * leadBars, cols = leadBars * 16;
+  const patterns = { kick: any(KICKS), snare: any(SNARES), hat: any(HATS) }, fill = bars > 1 ? any(FILLS) : [];
+  const fillSounds = fill.map(() => any(pool));
+  const events = [];
+  const hit = (bar, s, sound, gain, maxSteps) =>
+    events.push({ t: (bar * 16 + s) * step, phrase: sound.phrase, offset: sound.t, dur: Math.min(sound.dur, maxSteps * step), gain });
+  for (let b = 0; b < bars; b++) {
+    const last = b === bars - 1 && fill.length;
+    const open = (s) => !last || s < fill[0]; // the fill takes over the end of the last bar
+    for (const s of patterns.kick) if (open(s)) hit(b, s, kick, 1, 4);
+    for (const s of patterns.snare) if (open(s)) hit(b, s, snare, 0.8, 3);
+    for (const s of patterns.hat) if (open(s)) hit(b, s, hat, s % 4 === 0 ? 0.45 : 0.3, 1.5);
+    lead.forEach((s, i) => { if (Math.floor(s / 16) === b % leadBars && open(s % 16)) hit(b, s % 16, leadSounds[i], 0.85, 4); });
+    if (last) fill.forEach((s, i) => hit(b, s, fillSounds[i], 0.6 + (0.4 * (i + 1)) / fill.length, 1));
+  }
+
+  // what to draw: one row per layer, `cols` sixteenth-note cells wide
+  const tile = (steps, sound) => { const m = new Map(); for (let b = 0; b < leadBars; b++) for (const s of steps) m.set(b * 16 + s, sound); return m; };
+  const rows = [
+    { name: 'kick', cells: tile(patterns.kick, kick) },
+    { name: 'snare', cells: tile(patterns.snare, snare) },
+    { name: 'hat', cells: tile(patterns.hat, hat) },
+    { name: 'your rhythm', cells: new Map(lead.map((s, i) => [s, leadSounds[i]])) },
+  ];
+  if (fill.length) rows.push({ name: 'fill', lastOnly: true, cells: new Map(fill.map((s, i) => [cols - 16 + s, fillSounds[i]])) });
+  return { period, step, bpm: Math.round(60 / period), bars, cols, events, rows, total: bars * 16 * step };
 }
