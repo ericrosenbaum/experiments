@@ -17,7 +17,7 @@ function dist(target, vec) {
 const durDist = (a, b) => Math.abs(Math.log2(a.duration / b.duration));
 
 // Pick one of the best few, so the same input doesn't always get the same answer.
-function pickBest(cands, score, variety = 3) {
+export function pickBest(cands, score, variety = 3) {
   const ranked = cands.map((p) => ({ p, s: score(p) })).sort((a, b) => a.s - b.s);
   const top = ranked.slice(0, Math.max(1, variety));
   return top[Math.floor(Math.random() * top.length)].p;
@@ -108,11 +108,18 @@ export const MODES = {
   },
 };
 
+// Everything the answer may be drawn from: not the phrase itself, and not the
+// previous answer when there is enough else to choose from.
+export function candidates(query, bank, lastReplyId) {
+  let cands = bank.filter((p) => p.id !== query.id);
+  if (cands.length > 2 && lastReplyId != null) cands = cands.filter((p) => p.id !== lastReplyId);
+  return cands;
+}
+
 export function choose(mode, query, bank, opt) {
   const m = MODES[mode] || MODES.duration;
   if (m.self) return m.pick(query, bank, opt);
-  let cands = bank.filter((p) => p.id !== query.id);
-  if (cands.length > 2 && opt.lastReplyId != null) cands = cands.filter((p) => p.id !== opt.lastReplyId);
+  const cands = candidates(query, bank, opt.lastReplyId);
   if (!cands.length) return null;
   return m.pick(query, cands, opt);
 }

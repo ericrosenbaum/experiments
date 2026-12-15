@@ -47,3 +47,5 @@ ul { padding-left: 18px; }
 .card .text { font-style: italic; }
 .card .tag { display: inline-block; padding: 0 6px; margin: 3px 3px 0 0; border-radius: 999px; background: #2b2e3d; font-size: 12px; }
 .card .del { position: absolute; top: 2px; right: 4px; border: 0; background: none; color: var(--dim); padding: 2px 6px; }
+.card .tag.feel { background: #4a3a1c; color: var(--accent); }
+.state.thinking { background: #2b4f7c; color: #fff; }
