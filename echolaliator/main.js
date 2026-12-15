@@ -21,24 +21,25 @@ const ALL_MODES = {
   },
 };
 const LABELS = {
-  duration: 'Same length', similar: 'Similar', opposite: 'Opposite', meaning: 'By meaning', pattern: 'Loop my rhythm',
+  duration: 'Same length', similar: 'Similar', opposite: 'Opposite', meaning: 'By meaning', pattern: 'Loop',
   pitch: 'Pick up my note', random: 'Random', echo: 'Echo',
 };
-const PRIMARY = ['duration', 'similar', 'opposite', 'meaning', 'pattern'];
+const ORDER = ['duration', 'similar', 'opposite', 'meaning', 'pattern', 'pitch', 'random', 'echo'];
 const SETTINGS = [
+  { key: 'minDur', label: 'Ignore sounds shorter than', min: 0.1, max: 1, step: 0.05, unit: ' s' },
+  { key: 'minLoud', label: 'Ignore sounds that never get this far above the mic threshold', min: 0, max: 20, step: 1, unit: ' dB' },
   { key: 'pause', label: 'How long you pause before it answers', min: 0.2, max: 2, step: 0.05, unit: ' s' },
   { key: 'variety', label: 'Variety: choose among its best N matches', min: 1, max: 8, step: 1, unit: '' },
   { key: 'reps', label: 'How many times a loop repeats', min: 1, max: 16, step: 1, unit: '×' },
-  { key: 'rhythm', label: 'How steady a rhythm must be before it joins in', min: 0.6, max: 1, step: 0.01, unit: '' },
+  { key: 'rhythm', label: 'How steady a rhythm must be before it joins in (1 = metronome)', min: 0.8, max: 1, step: 0.01, unit: '' },
   { key: 'autoPattern', label: 'Join in with a loop whenever it hears a steady rhythm, in any mode', check: true },
   { key: 'headphones', label: 'I am wearing headphones (keep listening while it plays)', check: true },
   { key: 'voiceCommands', label: 'Obey voice commands', check: true },
 ];
-const S = Object.assign(
-  { mode: 'duration', threshold: -40, pause: 0.6, variety: 3, rhythm: 0.9, reps: 4, autoPattern: true, headphones: false, voiceCommands: true, showHow: true, showCheat: true },
-  JSON.parse(localStorage.getItem('echolaliator') || '{}'),
-);
-const save = () => localStorage.setItem('echolaliator', JSON.stringify(S));
+const DEFAULTS = { mode: 'duration', threshold: -40, minDur: 0.3, minLoud: 6, pause: 0.6, variety: 3, rhythm: 0.95, reps: 4, autoPattern: true, headphones: false, voiceCommands: true, showHow: true, showCheat: true };
+const STORE = 'echolaliator-v2'; // bump when defaults change, so old saved settings do not linger
+const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem(STORE) || '{}'));
+const save = () => localStorage.setItem(STORE, JSON.stringify(S));
 
 // ---------- state ----------
 let ctx, master, sr = 48000, speech = null, started = false;
@@ -85,17 +86,19 @@ function waveEl(bars, height = 40) {
 }
 
 // ---------- the conversation ----------
-function addTurn({ who, bars, words, note, onClick }) {
-  $('intro').hidden = true;
+function addTurn({ who, bars, wave, words, note, onClick }) {
   const t = el('div', 'turn ' + who);
   t.append(el('div', 'who', who === 'you' ? 'You' : 'Echolaliator'));
   const b = el(onClick ? 'button' : 'div', 'bubble');
   if (onClick) { b.onclick = onClick; b.title = 'Click to hear it again'; }
-  if (bars) b.append(waveEl(bars));
+  if (bars) wave = waveEl(bars);
+  if (wave) b.append(wave);
   const w = el('span', 'words', words ? `“${words}”` : '');
   b.append(w);
-  t.append(b, el('div', 'note', note));
+  t.noteEl = el('div', 'note', note);
+  t.append(b, t.noteEl);
   t.wordsEl = w;
+  t.waveEl = wave;
   pushTurn(t);
   if (who === 'it') lastItBubble = b;
   return t;
@@ -123,7 +126,7 @@ const describe = (p) =>
 // ---------- segmentation: level threshold + silence timeout ----------
 class Segmenter {
   constructor(onPhrase) { this.onPhrase = onPhrase; this.reset(); }
-  reset() { this.active = false; this.chunks = []; this.pre = []; this.silent = 0; this.len = 0; }
+  reset() { this.active = false; this.chunks = []; this.pre = []; this.silent = 0; this.len = 0; this.maxDb = -120; }
   feed(chunk, db) {
     const loud = db > S.threshold;
     if (!this.active) {
@@ -132,6 +135,7 @@ class Segmenter {
         this.chunks = [...this.pre, chunk];
         this.len = this.chunks.reduce((n, c) => n + c.length, 0);
         this.silent = 0;
+        this.maxDb = db;
         this.startWall = performance.now() - (this.len / sr) * 1000;
         return 'start';
       }
@@ -142,15 +146,17 @@ class Segmenter {
     this.chunks.push(chunk);
     this.len += chunk.length;
     this.silent = loud ? 0 : this.silent + chunk.length;
+    this.maxDb = Math.max(this.maxDb, db);
     if (this.silent / sr >= S.pause || this.len / sr > 30) {
       const keep = Math.max(0, this.len - this.silent + Math.round(0.12 * sr)); // drop the trailing silence
       const all = new Float32Array(this.len);
       let o = 0;
       for (const c of this.chunks) { all.set(c, o); o += c.length; }
       const startWall = this.startWall;
+      // too short or too quiet to be worth keeping (a click, a cough, a chair)
+      const worth = (this.len - this.silent) / sr >= S.minDur && this.maxDb >= S.threshold + S.minLoud;
       this.reset();
-      const samples = all.slice(0, Math.min(all.length, keep));
-      if (samples.length / sr >= 0.15) this.onPhrase(samples, startWall);
+      if (worth) this.onPhrase(all.slice(0, Math.min(all.length, keep)), startWall);
       return 'end';
     }
     return null;
@@ -284,7 +290,7 @@ async function onLivePhrase(samples, startWall) {
   const p = addPhrase(samples);
   p.endWall = performance.now();
   lastPhrase = p;
-  p.turn = addTurn({ who: 'you', bars: p.bars, note: describe(p), onClick: () => playPhrase(p) });
+  p.turn = addTurn({ who: 'you', bars: p.bars, note: describe(p), onClick: () => playPhrase(p, p.turn.waveEl) });
   // Was someone talking during this phrase? Then wait briefly for the words.
   if (speech && speech.lastActivity > startWall - 200) {
     setState('thinking');
@@ -316,7 +322,7 @@ async function respond(q) {
   const steady = q.onsets.length >= 5 && q.regularity >= S.rhythm;
   if ((S.mode === 'pattern' || (S.autoPattern && steady)) && q.onsets.length >= 3) {
     const why = S.mode === 'pattern' ? 'Your rhythm, played with sounds from other phrases.'
-      : 'You played a steady rhythm, so it joined in: your rhythm, with sounds from other phrases. (You can turn this off in More options.)';
+      : 'You played a steady rhythm, so it joined in: your rhythm, with sounds from other phrases. (You can turn this off in Settings.)';
     if (startPattern(q, why)) return;
   }
   let r = null;
@@ -329,9 +335,9 @@ async function respond(q) {
   answerWith(r.phrase, r.why);
 }
 function answerWith(p, why) {
-  playPhrase(p);
   lastReply = { phrase: p };
-  addTurn({ who: 'it', bars: p.bars, words: p.text, note: `${why} You ${p.text ? 'said' : 'played'} it ${ago(p)}.`, onClick: () => playPhrase(p) });
+  const t = addTurn({ who: 'it', bars: p.bars, words: p.text, note: `${why} You ${p.text ? 'said' : 'played'} it ${ago(p)}.`, onClick: () => playPhrase(p, t.waveEl) });
+  playPhrase(p, t.waveEl);
 }
 
 function startPattern(source, why) {
@@ -348,14 +354,21 @@ function startPattern(source, why) {
   }
   markResponding(t0 + S.reps * pattern.loopLen);
   lastReply = { pattern, source };
-  // draw the loop as the slices it is made of
-  const bars = [];
-  for (const ev of pattern.events) {
+  // draw the loop as the slices it is made of; the one sounding lights up
+  const wave = el('div', 'wave');
+  wave.style.height = '50px';
+  const groups = pattern.events.map((ev) => {
     const n = ev.phrase.bars.length, a = Math.floor((ev.offset / ev.phrase.duration) * n);
     const b = Math.max(a + 1, Math.ceil(((ev.offset + ev.dur) / ev.phrase.duration) * n));
-    bars.push(...ev.phrase.bars.slice(a, b), { gap: true });
-  }
-  addTurn({ who: 'it', bars: bars.slice(0, 140), note: `${why} ${pattern.events.length} hits at ${pattern.bpm} beats per minute, ${S.reps} times round.`, onClick: () => startPattern(source, 'The same rhythm again, with a new choice of sounds.') });
+    const g = el('div', 'slice');
+    for (const bar of ev.phrase.bars.slice(a, Math.min(b, a + 14))) g.append(barEl(bar, 40));
+    wave.append(g);
+    return g;
+  });
+  const t = addTurn({ who: 'it', wave, note: `${why} ${pattern.events.length} hits at ${pattern.bpm} beats per minute. `, onClick: () => startPattern(source, 'The same rhythm again, with a new choice of sounds.') });
+  const round = el('span', 'round');
+  t.noteEl.append(round);
+  anim = { wave, groups, round, events: pattern.events, t0, loopLen: pattern.loopLen, reps: S.reps, to: t0 + S.reps * pattern.loopLen };
   return true;
 }
 
@@ -371,10 +384,11 @@ function playSlice(buffer, when, offset = 0, dur = buffer.duration - offset) {
   sounding.add(src);
   src.onended = () => sounding.delete(src);
 }
-function playPhrase(p) {
+function playPhrase(p, wave) {
   ensureAudio();
   stopAll();
   const when = ctx.currentTime + 0.05;
+  if (wave) anim = { wave, from: when, to: when + p.duration };
   playSlice(p.buffer, when);
   lit.push({ id: p.id, from: when, to: when + p.duration });
   markResponding(when + p.duration);
@@ -389,6 +403,37 @@ function stopAll() {
   sounding.clear();
   lit.length = 0;
   respondingUntil = 0;
+  clearAnim();
+}
+
+// Animation of whatever is sounding: a playhead sweeping across a phrase, or
+// the current slice of a loop lighting up.
+let anim = null;
+function clearAnim() {
+  if (!anim) return;
+  if (anim.groups) {
+    anim.wave.classList.remove('animating');
+    for (const g of anim.groups) g.classList.remove('now');
+    anim.round.textContent = '';
+  } else for (const c of anim.wave.children) c.classList.remove('dim');
+  anim = null;
+}
+function drawAnim(now) {
+  if (!anim) return;
+  if (now >= anim.to) return clearAnim();
+  if (anim.groups) {
+    const pos = now - anim.t0;
+    if (pos < 0) return;
+    const inLoop = pos % anim.loopLen;
+    let cur = -1;
+    anim.events.forEach((ev, i) => { if (inLoop >= ev.t) cur = i; });
+    anim.wave.classList.add('animating');
+    anim.groups.forEach((g, i) => g.classList.toggle('now', i === cur));
+    anim.round.textContent = `Round ${Math.floor(pos / anim.loopLen) + 1} of ${anim.reps}.`;
+  } else {
+    const kids = anim.wave.children, k = ((now - anim.from) / (anim.to - anim.from)) * kids.length;
+    for (let i = 0; i < kids.length; i++) kids[i].classList.toggle('dim', i > k);
+  }
 }
 
 // ---------- commands (spoken or typed) ----------
@@ -535,7 +580,6 @@ async function start() {
   started = true;
   $('start').textContent = 'Stop listening';
   $('start').classList.remove('primary');
-  $('intro').hidden = true;
   if (!$('turns').children.length) addSys('Listening. Play or sing a short phrase, then pause.');
   idle();
   if (!speech) {
@@ -564,20 +608,13 @@ function setMode(mode) {
 }
 function renderModes() {
   const loading = clap && !clap.ready && !clap.failed;
-  $('modes').replaceChildren(...PRIMARY.map((key) => {
+  $('modes').replaceChildren(...ORDER.map((key) => {
     const b = el('button', key === S.mode ? 'on' : '', LABELS[key]);
     if (key === 'meaning' && loading) b.prepend(el('span', 'spinner'));
+    b.title = ALL_MODES[key].hint;
     b.onclick = () => setMode(key);
     return b;
   }));
-  $('moreModes').replaceChildren(...Object.keys(ALL_MODES).filter((k) => !PRIMARY.includes(k)).map((key) => {
-    const b = el('button', key === S.mode ? 'on' : '');
-    b.append(el('span', '', LABELS[key]), el('span', 'small', ALL_MODES[key].hint));
-    b.onclick = () => setMode(key);
-    return b;
-  }));
-  $('moreBtn').textContent = PRIMARY.includes(S.mode) ? 'More options' : `More options · ${LABELS[S.mode]}`;
-  $('moreBtn').classList.toggle('on', !PRIMARY.includes(S.mode));
   let hint = ALL_MODES[S.mode].hint;
   if (S.mode === 'meaning') {
     if (loading) hint = `Getting the model that connects words and sounds (about 160 MB, only the first time): ${clapStatus}. Until then it uses a small built-in word list.`;
@@ -586,9 +623,8 @@ function renderModes() {
   }
   $('hint').textContent = hint;
 }
-function buildUI() {
-  renderModes();
-  if (S.mode === 'meaning') initClap();
+function buildSettings() {
+  $('settings').replaceChildren();
   for (const s of SETTINGS) {
     if (s.check) {
       const l = el('label', 'check'), i = el('input');
@@ -608,11 +644,20 @@ function buildUI() {
     }
   }
   $('introHeadphones').checked = S.headphones;
-  $('introHeadphones').onchange = (e) => { S.headphones = e.target.checked; save(); $('setHeadphones').checked = S.headphones; };
   $('threshold').value = S.threshold;
+}
+function buildUI() {
+  renderModes();
+  if (S.mode === 'meaning') initClap();
+  buildSettings();
+  $('resetBtn').onclick = () => { Object.assign(S, DEFAULTS, { mode: S.mode, showHow: S.showHow, showCheat: S.showCheat }); save(); buildSettings(); };
+  const closeIntro = () => { $('intro').hidden = true; };
+  $('start2').onclick = () => { closeIntro(); start(); };
+  $('skipIntro').onclick = closeIntro;
+  $('start2').focus();
+  $('introHeadphones').onchange = (e) => { S.headphones = e.target.checked; save(); $('setHeadphones').checked = S.headphones; };
   $('threshold').oninput = (e) => { S.threshold = +e.target.value; save(); };
   $('start').onclick = start;
-  $('start2').onclick = start;
 
   const showHow = (v) => { S.showHow = v; save(); $('how').hidden = !v; };
   const showCheat = (v) => { S.showCheat = v; save(); $('cheat').hidden = !v; $('cheatBtn').classList.toggle('on', v); };
@@ -698,6 +743,7 @@ function frame() {
     d.classList.toggle('yours', lastPhrase != null && d.dataset.id === String(lastPhrase.id));
   }
   if (lastItBubble) lastItBubble.classList.toggle('playing', isResponding() && state === 'answering');
+  drawAnim(now);
   if (ctx && state === 'answering' && !isResponding()) idle();
 }
 
