@@ -78,3 +78,10 @@ export function textToVec(text) {
   for (const axis in sum) vec[axis] = sum[axis] / cnt[axis];
   return { vec, found };
 }
+
+// Descriptor words offered to the CLAP model: each phrase is tagged with the
+// ones it matches most strongly compared with the rest of the bank.
+export const FEEL_WORDS = ['playful', 'happy', 'sad', 'calm', 'angry', 'gentle', 'wild', 'sleepy', 'scary', 'silly',
+  'serious', 'nervous', 'sweet', 'harsh', 'strange', 'funny', 'spooky', 'excited', 'bold', 'shy',
+  'questioning', 'insistent', 'hesitant', 'triumphant'];
+export const NEGATORS_RE = /\b(not|opposite of|the opposite of|opposite|never|nothing|anything but)\b/g;

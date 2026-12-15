@@ -1,6 +1,7 @@
 import { analyze, detectPitch, envelope, noteName } from './analysis.js';
-import { MODES, choose, buildPattern } from './respond.js';
-import { textToVec } from './lexicon.js';
+import { MODES, choose, buildPattern, candidates, pickBest } from './respond.js';
+import { textToVec, contentWords, FEEL_WORDS, NEGATORS_RE } from './lexicon.js';
+import { createClap, dot } from './clap.js';
 import { createSpeech } from './speech.js';
 
 const $ = (id) => document.getElementById(id);
@@ -22,9 +23,10 @@ const SETTINGS = [
   { key: 'autoPattern', label: 'Join in with a loop when it hears a steady rhythm', check: true },
   { key: 'headphones', label: 'I am on headphones (keep listening while it plays)', check: true },
   { key: 'voiceCommands', label: 'Obey spoken commands', check: true },
+  { key: 'clap', label: 'Use the CLAP sound-and-word model for meaning mode and feeling tags (about 160 MB download the first time)', check: true },
 ];
 const S = Object.assign(
-  { mode: 'duration', threshold: -40, pause: 0.6, variety: 3, rhythm: 0.9, reps: 4, autoPattern: true, headphones: false, voiceCommands: true },
+  { mode: 'duration', threshold: -40, pause: 0.6, variety: 3, rhythm: 0.9, reps: 4, autoPattern: true, headphones: false, voiceCommands: true, clap: false },
   JSON.parse(localStorage.getItem('echolaliator') || '{}'),
 );
 const save = () => localStorage.setItem('echolaliator', JSON.stringify(S));
@@ -117,6 +119,7 @@ function addPhrase(samples) {
   buffer.copyToChannel(samples, 0);
   const p = { id: nextId++, buffer, env: envelope(samples), text: null, textVec: null, ...analyze(samples, sr) };
   bank.push(p);
+  embedSound(p);
   renderBank();
   return p;
 }
@@ -129,8 +132,82 @@ function setText(p, text) {
   p.text = text;
   const t = textToVec(text);
   p.textVec = t ? t.vec : null;
+  embedWords(p);
   renderBank();
 }
+// ---------- CLAP: sounds and words in one embedding space ----------
+// Optional. Each phrase gets an embedding of its sound (p.emb) and, if it has
+// words, of the words (p.textEmb). A spoken or typed request is embedded as
+// text and compared with the sounds directly.
+let clap = null, feelEmb = null;
+function initClap() {
+  if (clap) return;
+  clap = createClap((s) => { $('clapstatus').textContent = '· CLAP model: ' + s; });
+  clap.whenReady.then(async (ok) => {
+    if (!ok) return;
+    feelEmb = await clap.embedText(FEEL_WORDS.map((w) => `a ${w} sound`));
+    for (const p of bank) if (p.emb) p.feel = feelEmb.map((f) => dot(p.emb, f));
+    renderBank();
+  });
+  for (const p of bank) { embedSound(p); if (p.text) embedWords(p); }
+}
+function embedSound(p) {
+  if (!clap || clap.failed) return;
+  p.embP = clap.embedAudio(p.buffer.getChannelData(0), sr).then((e) => {
+    p.emb = e;
+    if (feelEmb) p.feel = feelEmb.map((f) => dot(e, f));
+    renderBank();
+    return e;
+  }).catch(() => null);
+}
+function embedWords(p) {
+  if (!clap || clap.failed) return;
+  clap.embedText([p.text]).then(([e]) => { p.textEmb = e; }).catch(() => {});
+}
+// Some words match every sound a little ("playful" scores high for anything),
+// so a phrase is tagged with the words it matches more than the rest of the bank does.
+function feelTags(p) {
+  if (!p.feel) return [];
+  const others = bank.filter((b) => b.feel);
+  const scored = FEEL_WORDS.map((w, i) => {
+    if (others.length < 4) return { w, z: p.feel[i] };
+    const vals = others.map((b) => b.feel[i]), mean = vals.reduce((a, v) => a + v, 0) / vals.length;
+    const sd = Math.sqrt(vals.reduce((a, v) => a + (v - mean) ** 2, 0) / vals.length) || 1e-6;
+    return { w, z: (p.feel[i] - mean) / sd };
+  }).sort((a, b) => b.z - a.z);
+  return scored.slice(0, 2).filter((x) => others.length < 4 || x.z > 0.4).map((x) => x.w);
+}
+const within = (promise, ms) => Promise.race([promise, new Promise((r) => setTimeout(() => r(null), ms))]);
+
+// Meaning mode with CLAP. Returns null when it cannot answer, and the
+// hand-made lexicon takes over.
+async function clapMeaning(q) {
+  if (!clap || !clap.ready) return null;
+  const cands = candidates(q, bank, lastReply && lastReply.phrase && lastReply.phrase.id).filter((c) => c.emb);
+  if (!cands.length) return null;
+  const feel = (p) => feelTags(p).join(', ') || 'no clear feel';
+  if (q.text) {
+    const said = contentWords(q.text);
+    if (cands.some((c) => c.text && contentWords(c.text).some((w) => said.includes(w)))) return null; // exact word heard before: keep that simple rule
+    const clean = q.text.replace(NEGATORS_RE, ' ').replace(/\s+/g, ' ').trim();
+    const negate = clean !== q.text.trim() && clean.length > 0;
+    const got = await within(clap.embedText([clean || q.text]).catch(() => null), 4000);
+    if (!got) return null;
+    const t = got[0];
+    if (!negate) {
+      // words that mean something close to words it has heard
+      const spoken = cands.filter((c) => c.textEmb).map((c) => ({ c, s: dot(t, c.textEmb) })).sort((a, b) => b.s - a.s)[0];
+      if (spoken && spoken.s >= 0.68) return { phrase: spoken.c, why: `“${clean}” ≈ “${spoken.c.text}” (${spoken.s.toFixed(2)})` };
+    }
+    const p = pickBest(cands, (c) => (negate ? 1 : -1) * dot(t, c.emb), S.variety);
+    return { phrase: p, why: `${negate ? 'least like ' : ''}“${clean}” → sound that is ${feel(p)} (${dot(t, p.emb).toFixed(2)})` };
+  }
+  const e = q.emb || (q.embP && (await within(q.embP, 4000)));
+  if (!e) return null;
+  const p = pickBest(cands, (c) => -dot(e, c.emb), S.variety);
+  return { phrase: p, why: `sounds alike (${dot(e, p.emb).toFixed(2)}): ${feel(q)} → ${feel(p)}` };
+}
+
 const facts = (p) =>
   [p.duration.toFixed(1) + 's', p.onsets.length + (p.onsets.length === 1 ? ' hit' : ' hits'),
     p.startPitch != null ? `${noteName(p.startPitch)}→${noteName(p.endPitch)}` : 'unpitched',
@@ -169,10 +246,12 @@ function handleText(p, text) {
 }
 
 // ---------- answering ----------
-function respond(q) {
+async function respond(q) {
   const wantsLoop = S.mode === 'pattern' || (S.autoPattern && q.onsets.length >= 5 && q.regularity >= S.rhythm);
   if (wantsLoop && q.onsets.length >= 3 && startPattern(q)) return;
-  const r = choose(S.mode === 'pattern' ? 'duration' : S.mode, q, bank, { variety: S.variety, lastReplyId: lastReply && lastReply.phrase && lastReply.phrase.id });
+  let r = null;
+  if (S.mode === 'meaning' && clap && clap.ready) { setState('thinking'); r = await clapMeaning(q); }
+  r = r || choose(S.mode === 'pattern' ? 'duration' : S.mode, q, bank, { variety: S.variety, lastReplyId: lastReply && lastReply.phrase && lastReply.phrase.id });
   if (!r) { log(`#${q.id} recorded. Nothing else to answer with yet; keep going.`); setState('listening'); return; }
   playPhrase(r.phrase);
   lastReply = { phrase: r.phrase };
@@ -259,13 +338,13 @@ function runCommand(cmd, text) {
 }
 
 // Typed text: a command, or words to answer as if they had been spoken.
-function sayTyped(text) {
+async function sayTyped(text) {
   if (!text.trim() || !ensureAudio()) return;
   const cmd = parseCommand(text);
   if (cmd) return runCommand(cmd, text);
   if (!bank.length) return log('the bank is empty: play something first');
   const q = { id: -1, text, duration: 1.5, tags: [], vec: { energy: 0.5, speed: 0.5, bright: 0.5, rough: 0.5, height: 0.5, range: 0.5, length: 0.5 } };
-  const r = choose('meaning', q, bank, { variety: S.variety });
+  const r = (await clapMeaning(q)) || choose('meaning', q, bank, { variety: S.variety });
   playPhrase(r.phrase);
   lastReply = { phrase: r.phrase };
   log(`<b>typed</b>: “${esc(text)}” → #${r.phrase.id} <span>(${esc(r.why)})</span>`);
@@ -336,13 +415,14 @@ function buildUI() {
     $('modes').append(b);
   }
   setMode(ALL_MODES[S.mode] ? S.mode : 'duration');
+  if (S.clap) initClap();
   for (const s of SETTINGS) {
     if (s.check) {
       const l = document.createElement('label');
       l.className = 'check';
       l.innerHTML = `<input type="checkbox"> ${s.label}`;
       l.firstChild.checked = S[s.key];
-      l.firstChild.onchange = (e) => { S[s.key] = e.target.checked; save(); };
+      l.firstChild.onchange = (e) => { S[s.key] = e.target.checked; save(); if (s.key === 'clap' && S.clap) initClap(); };
       $('settings').append(l);
     } else {
       const l = document.createElement('label'), i = document.createElement('input'), o = document.createElement('output');
@@ -377,7 +457,7 @@ function renderBank() {
     d.innerHTML = `<svg viewBox="0 0 60 34" preserveAspectRatio="none" fill="${hue(p)}">${bars}${ticks}</svg>
       <div><b>#${p.id}</b> <span class="facts">${facts(p)}</span></div>
       ${p.text ? `<div class="text">“${esc(p.text)}”</div>` : ''}
-      <div>${p.tags.map((t) => `<span class="tag">${t}</span>`).join('')}</div>
+      <div>${feelTags(p).map((t) => `<span class="tag feel">${t}</span>`).join('')}${p.tags.map((t) => `<span class="tag">${t}</span>`).join('')}</div>
       <button class="del" title="Remove from the bank">×</button>`;
     d.onclick = () => ensureAudio() && playPhrase(p);
     d.querySelector('.del').onclick = (e) => { e.stopPropagation(); removePhrase(p); };
@@ -434,4 +514,4 @@ function draw() {
 buildUI();
 renderBank();
 draw();
-window.echolaliator = { bank, S, sayTyped, parseCommand }; // for poking at from the console
+window.echolaliator = { bank, S, sayTyped, parseCommand, get clap() { return clap; } }; // for poking at from the console

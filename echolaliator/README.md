@@ -16,3 +16,19 @@ it needs Chrome, Edge or Safari.
 | `lexicon.js` | words mapped into the same feel vector, so speech and music can be compared |
 | `speech.js` | wrapper around the browser speech recogniser |
 | `capture-worklet.js` | forwards microphone audio to the main thread |
+| `clap.js`, `clap-worker.js` | optional CLAP model (sound and text in one embedding space), run in a worker via transformers.js |
+
+## CLAP
+
+Tick "Use the CLAP sound-and-word model" in Settings. The first time, it
+downloads about 160 MB (`Xenova/clap-htsat-unfused`, quantised) from Hugging
+Face and the browser caches it. With it on:
+
+- every phrase gets a sound embedding, and its words (if any) a text embedding;
+- **meaning** mode embeds what you say or type and answers with the closest
+  sound ("not ..." / "the opposite of ..." answers with the least close one);
+  a played phrase is answered with the phrase that sounds most alike;
+- cards get two feeling tags (orange), chosen from `FEEL_WORDS` in `lexicon.js`
+  relative to the rest of the bank, so they shift as the bank grows.
+
+Without it, or while it loads, meaning mode falls back to the hand-made lexicon.
