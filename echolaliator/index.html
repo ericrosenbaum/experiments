@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Echolaliator</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Echolaliator</h1>
+  <button id="start" class="primary">Start listening</button>
+  <span id="state" class="state">off</span>
+  <span id="heard" class="heard"></span>
+</header>
+
+<main>
+  <section class="left">
+    <canvas id="viz" width="1040" height="1040"></canvas>
+    <div class="meter" title="Input level. Drag the marker: sound above it counts as playing.">
+      <div id="level"></div>
+      <input id="threshold" type="range" min="-70" max="-10" step="1">
+    </div>
+    <p class="small">Input level and threshold. Sound above the marker counts as you playing; when you stay below it for the pause time, the phrase ends and it answers.</p>
+  </section>
+
+  <section class="right">
+    <h2>How it answers</h2>
+    <div id="modes" class="modes"></div>
+    <p id="hint" class="small"></p>
+
+    <h2>Settings</h2>
+    <div id="settings" class="settings"></div>
+
+    <h2>Say or type</h2>
+    <form id="sayform">
+      <input id="say" type="text" placeholder="“something calm”, or a command: “mode opposite”" autocomplete="off">
+      <button>Send</button>
+    </form>
+    <details>
+      <summary>Voice commands</summary>
+      <ul class="small">
+        <li><b>mode</b> <i>name</i> (or “switch to <i>name</i>”): same length, similar, opposite, pitch, meaning, random, echo, pattern</li>
+        <li><b>stop</b> / <b>quiet</b>: stop playing</li>
+        <li><b>again</b>: repeat the last answer</li>
+        <li><b>make a loop</b>: turn your last phrase's rhythm into a pattern</li>
+        <li><b>change it</b>: new sounds, same rhythm · <b>faster</b> / <b>slower</b></li>
+        <li><b>forget everything</b>: empty the bank</li>
+      </ul>
+      <p class="small">A command is only recognised when it is the whole utterance. Anything else you say is recorded like any other phrase, with its words attached.</p>
+    </details>
+    <p class="small"><label class="filebtn">Add audio files to the bank<input id="files" type="file" accept="audio/*" multiple></label> <span id="speechstatus"></span></p>
+
+    <h2>What happened</h2>
+    <ol id="log" class="log"></ol>
+  </section>
+</main>
+
+<section>
+  <h2>Bank <span id="count" class="small"></span></h2>
+  <div id="bank" class="bank"></div>
+</section>
+
+<script type="module" src="main.js"></script>
+</body>
+</html>
