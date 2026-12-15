@@ -9,6 +9,18 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<div id="intro" class="overlay">
+  <div class="intro" role="dialog" aria-modal="true" aria-labelledby="introTitle">
+      <h2 id="introTitle">A musical conversation with your own past</h2>
+      <p>The Echolaliator listens to you play, sing or talk, and keeps every phrase. Each time you pause, it answers by playing back one of the phrases it has kept. It never makes a sound you did not make first.</p>
+      <p>The first phrase gets no answer, because there is nothing to answer with yet. Give it a few and it gets interesting.</p>
+      <label class="check"><input id="introHeadphones" type="checkbox"> I am wearing headphones <span class="small">(then it keeps listening while it plays; otherwise it waits its turn so it does not record itself)</span></label>
+      <button id="start2" class="primary big">Start listening</button>
+      <p class="small">It will ask to use your microphone. Works best in Chrome. Nothing is uploaded: everything stays in this browser tab.</p>
+    <button id="skipIntro" class="link">Not yet, let me look around first</button>
+  </div>
+</div>
+
 <header class="top">
   <h1>Echolaliator</h1>
   <span id="state" class="state off">Off</span>
@@ -22,6 +34,8 @@
   </div>
   <span class="spacer"></span>
   <button id="howBtn" class="link">How it works</button>
+  <button id="cheatBtn" class="link">Voice commands</button>
+  <button id="moreBtn">Settings</button>
   <button id="start" class="primary">Start listening</button>
 </header>
 
@@ -37,14 +51,6 @@
 
 <div class="body">
   <main id="talk">
-    <div id="intro" class="intro">
-      <h2>A musical conversation with your own past</h2>
-      <p>The Echolaliator listens to you play, sing or talk, and keeps every phrase. Each time you pause, it answers by playing back one of the phrases it has kept. It never makes a sound you did not make first.</p>
-      <p>The first phrase gets no answer, because there is nothing to answer with yet. Give it a few and it gets interesting.</p>
-      <label class="check"><input id="introHeadphones" type="checkbox"> I am wearing headphones <span class="small">(then it keeps listening while it plays; otherwise it waits its turn so it does not record itself)</span></label>
-      <button id="start2" class="primary big">Start listening</button>
-      <p class="small">It will ask to use your microphone. Works best in Chrome. Nothing is uploaded: everything stays in this browser tab.</p>
-    </div>
     <div id="turns" class="turns"></div>
     <div id="live" class="turn you" hidden>
       <div class="who">You, right now</div>
@@ -87,21 +93,16 @@
   <div class="row">
     <span class="q">How should it answer?</span>
     <div id="modes" class="modes"></div>
-    <span class="spacer"></span>
-    <button id="cheatBtn">Voice commands</button>
-    <button id="moreBtn">More options</button>
   </div>
   <p id="hint" class="hint"></p>
 </footer>
 
 <aside id="drawer" class="drawer" hidden>
-  <div class="drawer-head"><h2>More options</h2><button id="closeDrawer" aria-label="Close">Close</button></div>
+  <div class="drawer-head"><h2>Settings</h2><button id="closeDrawer" aria-label="Close">Close</button></div>
 
-  <h3>More ways to answer</h3>
-  <div id="moreModes" class="more-modes"></div>
-
-  <h3>Timing and loops</h3>
+  <h3>Listening, timing and loops</h3>
   <div id="settings" class="settings"></div>
+  <p><button id="resetBtn">Reset these to their defaults</button></p>
 
   <h3>Type instead of speaking</h3>
   <form id="sayform">
