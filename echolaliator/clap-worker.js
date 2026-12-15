@@ -11,7 +11,7 @@ const progress = (p) => {
   if (p.status !== 'progress' || !p.total) return;
   got[p.file] = [p.loaded, p.total];
   const [l, t] = Object.values(got).reduce(([a, b], [c, d]) => [a + c, b + d], [0, 0]);
-  postMessage({ status: `downloading model ${Math.round(l / 1e6)} / ${Math.round(t / 1e6)} MB` });
+  if (t > 2e6) postMessage({ status: `downloading model ${Math.round(l / 1e6)} / ${Math.round(t / 1e6)} MB` });
 };
 const opt = { dtype: 'q8', progress_callback: progress };
 const loading = Promise.all([

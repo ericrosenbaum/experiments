@@ -4,62 +4,121 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Echolaliator</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header>
+<header class="top">
   <h1>Echolaliator</h1>
+  <span id="state" class="state off">Off</span>
+  <div class="mic">
+    <span class="mic-label">Mic level</span>
+    <div class="meter">
+      <div id="level"></div>
+      <input id="threshold" type="range" min="-70" max="-10" step="1" aria-label="Listening threshold">
+    </div>
+    <span class="mic-help">drag the line: sound louder than it counts as you playing</span>
+  </div>
+  <span class="spacer"></span>
+  <button id="howBtn" class="link">How it works</button>
   <button id="start" class="primary">Start listening</button>
-  <span id="state" class="state">off</span>
-  <span id="heard" class="heard"></span>
 </header>
 
-<main>
-  <section class="left">
-    <canvas id="viz" width="1040" height="1040"></canvas>
-    <div class="meter" title="Input level. Drag the marker: sound above it counts as playing.">
-      <div id="level"></div>
-      <input id="threshold" type="range" min="-70" max="-10" step="1">
+<div id="how" class="how">
+  <div class="step"><b>1</b>Play or sing a short phrase</div>
+  <span class="arrow">→</span>
+  <div class="step"><b>2</b>Pause for a moment</div>
+  <span class="arrow">→</span>
+  <div class="step"><b>3</b>It answers with something you played earlier</div>
+  <span class="spacer"></span>
+  <button id="hideHow" class="link">Got it, hide this</button>
+</div>
+
+<div class="body">
+  <main id="talk">
+    <div id="intro" class="intro">
+      <h2>A musical conversation with your own past</h2>
+      <p>The Echolaliator listens to you play, sing or talk, and keeps every phrase. Each time you pause, it answers by playing back one of the phrases it has kept. It never makes a sound you did not make first.</p>
+      <p>The first phrase gets no answer, because there is nothing to answer with yet. Give it a few and it gets interesting.</p>
+      <label class="check"><input id="introHeadphones" type="checkbox"> I am wearing headphones <span class="small">(then it keeps listening while it plays; otherwise it waits its turn so it does not record itself)</span></label>
+      <button id="start2" class="primary big">Start listening</button>
+      <p class="small">It will ask to use your microphone. Works best in Chrome. Nothing is uploaded: everything stays in this browser tab.</p>
     </div>
-    <p class="small">Input level and threshold. Sound above the marker counts as you playing; when you stay below it for the pause time, the phrase ends and it answers.</p>
-  </section>
+    <div id="turns" class="turns"></div>
+    <div id="live" class="turn you" hidden>
+      <div class="who">You, right now</div>
+      <div class="bubble live"><div id="liveWave" class="wave"></div><span id="liveNote" class="words">hearing you…</span></div>
+    </div>
+  </main>
 
-  <section class="right">
-    <h2>How it answers</h2>
-    <div id="modes" class="modes"></div>
-    <p id="hint" class="small"></p>
+  <aside class="side">
+    <section class="panel">
+      <h2>What it has kept <span id="count" class="small"></span></h2>
+      <div id="map" class="map">
+        <span class="axis ax-high">higher ↑</span>
+        <span class="axis ax-long">longer →</span>
+        <span class="axis ax-nopitch">no clear pitch</span>
+        <div class="band"></div>
+        <p id="mapEmpty" class="map-empty">Nothing yet. Every phrase you play appears here as a dot.</p>
+      </div>
+      <div id="key" class="key"></div>
+      <p class="small">Each dot is a phrase: right is longer, up is higher. Click one to hear it. Colour is the note, here and in the waveforms; grey is no clear pitch, speckled is noise.</p>
+    </section>
 
-    <h2>Settings</h2>
-    <div id="settings" class="settings"></div>
-
-    <h2>Say or type</h2>
-    <form id="sayform">
-      <input id="say" type="text" placeholder="“something calm”, or a command: “mode opposite”" autocomplete="off">
-      <button>Send</button>
-    </form>
-    <details>
-      <summary>Voice commands</summary>
-      <ul class="small">
-        <li><b>mode</b> <i>name</i> (or “switch to <i>name</i>”): same length, similar, opposite, pitch, meaning, random, echo, pattern</li>
-        <li><b>stop</b> / <b>quiet</b>: stop playing</li>
-        <li><b>again</b>: repeat the last answer</li>
-        <li><b>make a loop</b>: turn your last phrase's rhythm into a pattern</li>
-        <li><b>change it</b>: new sounds, same rhythm · <b>faster</b> / <b>slower</b></li>
-        <li><b>forget everything</b>: empty the bank</li>
+    <section id="cheat" class="panel">
+      <h2>Voice commands <button id="hideCheat" class="link">Hide</button></h2>
+      <p class="small">Say one of these on its own, and it obeys instead of recording it.</p>
+      <ul class="cheat">
+        <li><b>“mode opposite”</b> change how it answers: same length, similar, opposite, meaning, loop, pitch, random, echo</li>
+        <li><b>“make a loop”</b> loop the rhythm of your last phrase</li>
+        <li><b>“change it”</b> same loop, different sounds</li>
+        <li><b>“faster”</b> / <b>“slower”</b> change the loop's tempo</li>
+        <li><b>“again”</b> repeat its last answer</li>
+        <li><b>“stop”</b> or <b>“quiet”</b> stop playing</li>
+        <li><b>“forget everything”</b> empty its memory</li>
       </ul>
-      <p class="small">A command is only recognised when it is the whole utterance. Anything else you say is recorded like any other phrase, with its words attached.</p>
-    </details>
-    <p class="small"><label class="filebtn">Add audio files to the bank<input id="files" type="file" accept="audio/*" multiple></label> <span id="speechstatus"></span> <span id="clapstatus"></span></p>
+      <p id="speechstatus" class="small"></p>
+    </section>
+  </aside>
+</div>
 
-    <h2>What happened</h2>
-    <ol id="log" class="log"></ol>
-  </section>
-</main>
+<footer class="dock">
+  <div class="row">
+    <span class="q">How should it answer?</span>
+    <div id="modes" class="modes"></div>
+    <span class="spacer"></span>
+    <button id="cheatBtn">Voice commands</button>
+    <button id="moreBtn">More options</button>
+  </div>
+  <p id="hint" class="hint"></p>
+</footer>
 
-<section>
-  <h2>Bank <span id="count" class="small"></span></h2>
+<aside id="drawer" class="drawer" hidden>
+  <div class="drawer-head"><h2>More options</h2><button id="closeDrawer" aria-label="Close">Close</button></div>
+
+  <h3>More ways to answer</h3>
+  <div id="moreModes" class="more-modes"></div>
+
+  <h3>Timing and loops</h3>
+  <div id="settings" class="settings"></div>
+
+  <h3>Type instead of speaking</h3>
+  <form id="sayform">
+    <input id="say" type="text" placeholder="“something calm”, or a command like “make a loop”" autocomplete="off">
+    <button>Send</button>
+  </form>
+
+  <h3>Its memory</h3>
+  <div class="btnrow">
+    <button id="exportBtn">Save memory to a file</button>
+    <label class="filebtn">Load a memory file<input id="importFile" type="file" accept=".json,application/json"></label>
+    <label class="filebtn">Add audio files<input id="files" type="file" accept="audio/*" multiple></label>
+    <button id="clearBtn" class="danger">Forget everything</button>
+  </div>
+  <p class="small">A memory file holds every phrase it has kept, so you can pick up later or send it to someone. Loading one adds to what is already there.</p>
   <div id="bank" class="bank"></div>
-</section>
+</aside>
 
 <script type="module" src="main.js"></script>
 </body>

@@ -177,7 +177,7 @@ export function analyze(x, sr) {
   // spectral frames: flux (for onsets), centroid (brightness), flatness (noisiness)
   const re = new Float32Array(N), im = new Float32Array(N);
   const prev = new Float32Array(N / 2);
-  const flux = [], frameE = [];
+  const flux = [], frameE = [], flats = [];
   let centNum = 0, flatNum = 0, wSum = 0;
   const loBin = Math.ceil((100 * N) / sr), hiBin = Math.min(N / 2 - 1, Math.floor((8000 * N) / sr));
   for (let s = 0; s + N <= x.length; s += HOP) {
@@ -198,6 +198,7 @@ export function analyze(x, sr) {
     frameE.push(e);
     const nb = hiBin - loBin + 1;
     const flat = Math.exp(logSum / nb) / (pSum / nb);
+    flats.push(flat);
     centNum += fmSum; flatNum += flat * mSum; wSum += mSum; // energy-weighted
   }
   const centroid = wSum ? centNum / wSum : 0;
@@ -232,6 +233,26 @@ export function analyze(x, sr) {
 
   const pulse = estimatePulse(onsets);
 
+  // Bars for drawing: loudness, pitch (or null) and noisiness over time.
+  // About 18 bars per second, so a drawn phrase is as wide as it is long.
+  const nb = Math.max(6, Math.min(110, Math.round(duration * 18)));
+  let peak = 1e-6;
+  for (let i = 0; i < x.length; i++) peak = Math.max(peak, Math.abs(x[i]));
+  const bars = [];
+  for (let b = 0; b < nb; b++) {
+    const s0 = Math.floor((b * x.length) / nb), s1 = Math.floor(((b + 1) * x.length) / nb);
+    let m = 0;
+    for (let i = s0; i < s1; i++) m = Math.max(m, Math.abs(x[i]));
+    const t0 = Math.min(Math.max(0, track.length - 1), Math.floor((s0 / sr) * 100));
+    const ms = track.slice(t0, Math.max(t0 + 1, Math.ceil((s1 / sr) * 100)));
+    const v = ms.filter((q) => q != null);
+    const f0 = Math.min(Math.max(0, flats.length - 1), Math.floor(s0 / HOP));
+    const fs = flats.slice(f0, Math.max(f0 + 1, Math.ceil(s1 / HOP)));
+    const flat = fs.length ? fs.reduce((a, q) => a + q, 0) / fs.length : 0;
+    bars.push({ a: Math.sqrt(m / peak), m: v.length && v.length * 2 >= ms.length ? median(v) : null, n: flat > 0.1 });
+  }
+
+
   // A small shared "feel" space, every axis 0..1. Spoken words are mapped
   // into the same space by lexicon.js, which is what lets a word and a
   // musical phrase be compared.
@@ -249,7 +270,7 @@ export function analyze(x, sr) {
     duration, loudDb, onsets, centroid, flatness, voiced,
     medPitch, startPitch, endPitch, pitchRange, key,
     bpm: pulse.bpm, period: pulse.period, regularity: pulse.regularity,
-    vec, tags: describe(vec),
+    vec, tags: describe(vec), bars,
   };
 }
 

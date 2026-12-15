@@ -20,15 +20,21 @@ it needs Chrome, Edge or Safari.
 
 ## CLAP
 
-Tick "Use the CLAP sound-and-word model" in Settings. The first time, it
-downloads about 160 MB (`Xenova/clap-htsat-unfused`, quantised) from Hugging
-Face and the browser caches it. With it on:
+Choosing "By meaning" loads the CLAP model the first time (about 160 MB,
+`Xenova/clap-htsat-unfused`, quantised, from Hugging Face; the browser caches
+it). With it loaded:
 
 - every phrase gets a sound embedding, and its words (if any) a text embedding;
-- **meaning** mode embeds what you say or type and answers with the closest
+- **By meaning** embeds what you say or type and answers with the closest
   sound ("not ..." / "the opposite of ..." answers with the least close one);
   a played phrase is answered with the phrase that sounds most alike;
-- cards get two feeling tags (orange), chosen from `FEEL_WORDS` in `lexicon.js`
-  relative to the rest of the bank, so they shift as the bank grows.
+- phrases get two feeling words, chosen from `FEEL_WORDS` in `lexicon.js`
+  relative to the rest of the memory, so they shift as it grows.
 
-Without it, or while it loads, meaning mode falls back to the hand-made lexicon.
+While it loads, or if it fails, By meaning falls back to the hand-made lexicon.
+
+## Memory files
+
+"Save memory to a file" (More options) writes one JSON file holding every kept
+phrase as 16-bit audio plus its words. Loading one re-analyses each phrase and
+adds it to what is already there.
