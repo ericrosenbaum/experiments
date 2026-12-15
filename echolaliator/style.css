@@ -85,11 +85,11 @@ button.danger { color: #A3261B; }
 .note { font-size: 14px; color: var(--dim); max-width: 480px; }
 .note .tag { font-style: normal; }
 .sys { align-self: center; font-size: 13px; color: var(--dim); background: #E6E9EF; border-radius: 999px; padding: 4px 14px; }
-.wave { display: flex; align-items: center; gap: 2px; height: 44px; flex-shrink: 0; }
-.wave span { width: 3px; border-radius: 2px; background: #8A93A3; }
+.wave { display: flex; align-items: center; gap: 0; height: 44px; flex-shrink: 0; }
+.wave span { width: 4px; background: #8A93A3; }
 /* noise: a speckled bar */
-.wave span.noisy { background: repeating-linear-gradient(0deg, #3B4350 0 2px, transparent 2px 4px); border-radius: 0; }
-.wave .slice { display: flex; align-items: center; gap: 2px; margin-right: 6px; transition: opacity 0.08s, transform 0.08s; }
+.wave span.noisy { background: repeating-conic-gradient(#3B4350 0 25%, #B9C0CC 0 50%) 0 0 / 4px 4px; }
+.wave .slice { display: flex; align-items: center; gap: 0; margin-right: 6px; transition: opacity 0.08s, transform 0.08s; }
 .wave.animating .slice { opacity: 0.3; }
 .wave.animating .slice.now { opacity: 1; transform: scaleY(1.2); }
 .wave span.dim { opacity: 0.3; }
