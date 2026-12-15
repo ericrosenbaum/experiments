@@ -663,7 +663,11 @@ function buildUI() {
   const showCheat = (v) => { S.showCheat = v; save(); $('cheat').hidden = !v; $('cheatBtn').classList.toggle('on', v); };
   showHow(S.showHow); showCheat(S.showCheat);
   $('hideHow').onclick = () => showHow(false);
-  $('howBtn').onclick = () => showHow(!S.showHow);
+  const howModal = (open) => { $('howModal').hidden = !open; if (open) $('closeHow').focus(); else $('howBtn').focus(); };
+  $('howBtn').onclick = () => howModal(true);
+  $('closeHow').onclick = () => howModal(false);
+  $('howModal').onclick = (e) => { if (e.target === $('howModal')) howModal(false); };
+  $('howModal').onkeydown = (e) => { if (e.key === 'Escape') howModal(false); };
   $('hideCheat').onclick = () => showCheat(false);
   $('cheatBtn').onclick = () => { showCheat(!S.showCheat); if (S.showCheat) $('cheat').scrollIntoView({ block: 'nearest' }); };
 
