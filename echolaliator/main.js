@@ -36,8 +36,8 @@ const SETTINGS = [
   { key: 'headphones', label: 'I am wearing headphones (keep listening while it plays)', check: true },
   { key: 'voiceCommands', label: 'Obey voice commands', check: true },
 ];
-const DEFAULTS = { mode: 'duration', threshold: -40, minDur: 0.3, minLoud: 6, pause: 0.2, variety: 3, rhythm: 0.95, reps: 4, autoPattern: true, headphones: false, voiceCommands: true, showHow: true, showCheat: true };
-const STORE = 'echolaliator-v3'; // bump when defaults change, so old saved settings do not linger
+const DEFAULTS = { mode: 'duration', threshold: -40, minDur: 0.3, minLoud: 6, pause: 0.6, variety: 3, rhythm: 0.95, reps: 4, autoPattern: true, headphones: false, voiceCommands: true, showHow: true, showCheat: true };
+const STORE = 'echolaliator-v4'; // bump when defaults change, so old saved settings do not linger
 const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem(STORE) || '{}'));
 const save = () => localStorage.setItem(STORE, JSON.stringify(S));
 
