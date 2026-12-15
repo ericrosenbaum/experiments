@@ -91,7 +91,7 @@
           <li><b>By meaning</b>: the closest match in the CLAP model, to your words if you spoke, otherwise to your sound.</li>
           <li><b>Pick up my note</b>: a phrase that starts on the note you ended on.</li>
           <li><b>Random</b> and <b>Echo</b>: what they say.</li>
-          <li><b>Loop</b>: your rhythm, snapped to a grid at your tempo, with each hit replaced by a note-length slice cut from some other phrase.</li>
+          <li><b>Loop</b>: a beat in 4/4 at your tempo, in layers. Every note it has kept is ranked by how dark, noisy or bright its attack is; one of the darkest becomes the kick, a noisy one the snare, one of the brightest the hat, and each plays a stock drum pattern. On top goes the rhythm you played, snapped to sixteenth notes, each hit a different pitched note. The last beat of the last bar is a fill.</li>
         </ul>
         <p>It avoids repeating its previous answer, and once the memory is big enough it picks at random among its few best matches so the same input does not always get the same reply.</p>
         <ul class="tech"><li>nearest-neighbour search</li><li>cosine similarity</li></ul>

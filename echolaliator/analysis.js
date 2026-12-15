@@ -177,7 +177,7 @@ export function analyze(x, sr) {
   // spectral frames: flux (for onsets), centroid (brightness), flatness (noisiness)
   const re = new Float32Array(N), im = new Float32Array(N);
   const prev = new Float32Array(N / 2);
-  const flux = [], frameE = [], flats = [];
+  const flux = [], frameE = [], flats = [], cents = [];
   let centNum = 0, flatNum = 0, wSum = 0;
   const loBin = Math.ceil((100 * N) / sr), hiBin = Math.min(N / 2 - 1, Math.floor((8000 * N) / sr));
   for (let s = 0; s + N <= x.length; s += HOP) {
@@ -199,6 +199,7 @@ export function analyze(x, sr) {
     const nb = hiBin - loBin + 1;
     const flat = Math.exp(logSum / nb) / (pSum / nb);
     flats.push(flat);
+    cents.push(mSum ? fmSum / mSum : 0);
     centNum += fmSum; flatNum += flat * mSum; wSum += mSum; // energy-weighted
   }
   const centroid = wSum ? centNum / wSum : 0;
@@ -232,6 +233,18 @@ export function analyze(x, sr) {
   const key = pitched ? estimateKey(voicedMidis) : null;
 
   const pulse = estimatePulse(onsets);
+
+  // One entry per note: what its attack sounds like. Loops use these to cast
+  // notes as "kick" (dark), "snare" (noisy) and "hat" (bright).
+  const slices = onsets.map((t, i) => {
+    const end = i + 1 < onsets.length ? onsets[i + 1] : duration;
+    const f0 = Math.min(Math.max(0, frameE.length - 1), Math.floor((t * sr) / HOP));
+    const f1 = Math.min(frameE.length, Math.max(f0 + 1, Math.ceil((Math.min(end, t + 0.15) * sr) / HOP)));
+    let e = 0, c = 0, fl = 0;
+    for (let f = f0; f < f1; f++) { e += frameE[f]; c += cents[f] * frameE[f]; fl += flats[f] * frameE[f]; }
+    const ms = track.slice(Math.floor(t * 100), Math.ceil(end * 100)).filter((v) => v != null);
+    return { t, dur: end - t, centroid: e ? c / e : 0, flat: e ? fl / e : 0, pitch: ms.length >= 3 ? median(ms) : null };
+  });
 
   // Bars for drawing: loudness, pitch (or null) and noisiness over time.
   // About 18 bars per second, so a drawn phrase is as wide as it is long.
@@ -270,7 +283,7 @@ export function analyze(x, sr) {
     duration, loudDb, onsets, centroid, flatness, voiced,
     medPitch, startPitch, endPitch, pitchRange, key,
     bpm: pulse.bpm, period: pulse.period, regularity: pulse.regularity,
-    vec, tags: describe(vec), bars,
+    vec, tags: describe(vec), bars, slices,
   };
 }
 

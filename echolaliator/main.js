@@ -16,7 +16,7 @@ const el = (tag, cls, text) => {
 const ALL_MODES = {
   ...MODES,
   pattern: {
-    hint: 'Play a rhythm. It keeps your rhythm, swaps in sounds from other phrases, and loops it at your tempo.',
+    hint: 'Play a rhythm. It builds a beat at your tempo from notes it has kept: a kick, snare and hat, your own rhythm on top, and a fill to finish.',
     aliases: ['pattern', 'loop', 'rhythm', 'beat', 'loop my rhythm'],
   },
 };
@@ -30,7 +30,7 @@ const SETTINGS = [
   { key: 'minLoud', label: 'Ignore sounds that never get this far above the mic threshold', min: 0, max: 20, step: 1, unit: ' dB' },
   { key: 'pause', label: 'How long you pause before it answers', min: 0.2, max: 2, step: 0.05, unit: ' s' },
   { key: 'variety', label: 'Variety: choose among its best N matches', min: 1, max: 8, step: 1, unit: '' },
-  { key: 'reps', label: 'How many times a loop repeats', min: 1, max: 16, step: 1, unit: '×' },
+  { key: 'reps', label: 'How many times round a loop goes (a fill ends the last one)', min: 1, max: 16, step: 1, unit: '×' },
   { key: 'rhythm', label: 'How steady a rhythm must be before it joins in (1 = metronome)', min: 0.8, max: 1, step: 0.01, unit: '' },
   { key: 'autoPattern', label: 'Join in with a loop whenever it hears a steady rhythm, in any mode', check: true },
   { key: 'headphones', label: 'I am wearing headphones (keep listening while it plays)', check: true },
@@ -321,8 +321,8 @@ function handleText(p, text) {
 async function respond(q) {
   const steady = q.onsets.length >= 5 && q.regularity >= S.rhythm;
   if ((S.mode === 'pattern' || (S.autoPattern && steady)) && q.onsets.length >= 3) {
-    const why = S.mode === 'pattern' ? 'Your rhythm, played with sounds from other phrases.'
-      : 'You played a steady rhythm, so it joined in: your rhythm, with sounds from other phrases. (You can turn this off in Settings.)';
+    const why = S.mode === 'pattern' ? 'A beat at your tempo, built from notes it has kept, with your rhythm on top.'
+      : 'You played a steady rhythm, so it joined in with a beat at your tempo. (You can turn this off in Settings.)';
     if (startPattern(q, why)) return;
   }
   let r = null;
@@ -341,43 +341,44 @@ function answerWith(p, why) {
 }
 
 function startPattern(source, why) {
-  const pattern = buildPattern(source, bank);
+  const pattern = buildPattern(source, bank, S.reps);
   if (!pattern) return false;
   stopAll();
   const t0 = ctx.currentTime + 0.08;
-  for (let r = 0; r < S.reps; r++) {
-    for (const ev of pattern.events) {
-      const when = t0 + r * pattern.loopLen + ev.t;
-      playSlice(ev.phrase.buffer, when, ev.offset, ev.dur);
-      lit.push({ id: ev.phrase.id, from: when, to: when + ev.dur });
-    }
+  for (const ev of pattern.events) {
+    playSlice(ev.phrase.buffer, t0 + ev.t, ev.offset, ev.dur, ev.gain);
+    lit.push({ id: ev.phrase.id, from: t0 + ev.t, to: t0 + ev.t + ev.dur });
   }
-  markResponding(t0 + S.reps * pattern.loopLen);
+  markResponding(t0 + pattern.total);
   lastReply = { pattern, source };
-  // draw the loop as the slices it is made of; the one sounding lights up
-  const wave = el('div', 'wave');
-  wave.style.height = '50px';
-  const groups = pattern.events.map((ev) => {
-    const n = ev.phrase.bars.length, a = Math.floor((ev.offset / ev.phrase.duration) * n);
-    const b = Math.max(a + 1, Math.ceil(((ev.offset + ev.dur) / ev.phrase.duration) * n));
-    const g = el('div', 'slice');
-    for (const bar of ev.phrase.bars.slice(a, Math.min(b, a + 14))) g.append(barEl(bar, 40));
-    wave.append(g);
-    return g;
+  // draw the loop as a grid: one row per layer, one cell per sixteenth note
+  const grid = el('div', 'grid');
+  const rows = pattern.rows.map((r) => {
+    const row = el('div', 'grow' + (r.lastOnly ? ' last-only' : ''));
+    row.append(el('span', 'glabel', r.name));
+    const cells = [];
+    for (let c = 0; c < pattern.cols; c++) {
+      const cell = el('div', 'cell' + (c % 4 === 0 ? ' beat' : ''));
+      const s = r.cells.get(c);
+      if (s) cell.append(barEl({ a: 1, m: s.pitch, n: s.flat > 0.1 }, 16));
+      row.append(cell);
+      cells.push(cell);
+    }
+    grid.append(row);
+    return { cells, lastOnly: r.lastOnly };
   });
-  const t = addTurn({ who: 'it', wave, note: `${why} ${pattern.events.length} hits at ${pattern.bpm} beats per minute. `, onClick: () => startPattern(source, 'The same rhythm again, with a new choice of sounds.') });
+  const t = addTurn({ who: 'it', wave: grid, note: `${why} ${pattern.bpm} beats per minute. The kick is one of the darkest notes it has kept, the snare a noisy one, the hat one of the brightest. `, onClick: () => startPattern(source, 'The same rhythm again, with a new choice of sounds and drum pattern.') });
   const round = el('span', 'round');
   t.noteEl.append(round);
-  anim = { wave, groups, round, events: pattern.events, t0, loopLen: pattern.loopLen, reps: S.reps, to: t0 + S.reps * pattern.loopLen };
+  anim = { grid, rows, round, t0, step: pattern.step, cols: pattern.cols, bars: pattern.bars, to: t0 + pattern.total };
   return true;
 }
-
-function playSlice(buffer, when, offset = 0, dur = buffer.duration - offset) {
+function playSlice(buffer, when, offset = 0, dur = buffer.duration - offset, gain = 1) {
   const src = ctx.createBufferSource(), g = ctx.createGain();
   src.buffer = buffer;
   g.gain.setValueAtTime(0, when);
-  g.gain.linearRampToValueAtTime(1, when + 0.004);
-  g.gain.setValueAtTime(1, when + Math.max(0.005, dur - 0.012));
+  g.gain.linearRampToValueAtTime(gain, when + 0.004);
+  g.gain.setValueAtTime(gain, when + Math.max(0.005, dur - 0.012));
   g.gain.linearRampToValueAtTime(0, when + dur);
   src.connect(g).connect(master);
   src.start(when, offset, dur);
@@ -411,9 +412,9 @@ function stopAll() {
 let anim = null;
 function clearAnim() {
   if (!anim) return;
-  if (anim.groups) {
-    anim.wave.classList.remove('animating');
-    for (const g of anim.groups) g.classList.remove('now');
+  if (anim.grid) {
+    anim.grid.classList.remove('animating', 'final');
+    for (const r of anim.rows) for (const c of r.cells) c.classList.remove('now');
     anim.round.textContent = '';
   } else for (const c of anim.wave.children) c.classList.remove('dim');
   anim = null;
@@ -421,15 +422,14 @@ function clearAnim() {
 function drawAnim(now) {
   if (!anim) return;
   if (now >= anim.to) return clearAnim();
-  if (anim.groups) {
+  if (anim.grid) {
     const pos = now - anim.t0;
     if (pos < 0) return;
-    const inLoop = pos % anim.loopLen;
-    let cur = -1;
-    anim.events.forEach((ev, i) => { if (inLoop >= ev.t) cur = i; });
-    anim.wave.classList.add('animating');
-    anim.groups.forEach((g, i) => g.classList.toggle('now', i === cur));
-    anim.round.textContent = `Round ${Math.floor(pos / anim.loopLen) + 1} of ${anim.reps}.`;
+    const stepNo = Math.floor(pos / anim.step), col = stepNo % anim.cols, bar = Math.floor(stepNo / 16);
+    anim.grid.classList.add('animating');
+    anim.grid.classList.toggle('final', stepNo >= anim.bars * 16 - anim.cols); // the fill only sounds in the last round
+    for (const r of anim.rows) r.cells.forEach((c, i) => c.classList.toggle('now', i === col));
+    anim.round.textContent = `Bar ${Math.min(anim.bars, bar + 1)} of ${anim.bars}.`;
   } else {
     const kids = anim.wave.children, k = ((now - anim.from) / (anim.to - anim.from)) * kids.length;
     for (let i = 0; i < kids.length; i++) kids[i].classList.toggle('dim', i > k);
