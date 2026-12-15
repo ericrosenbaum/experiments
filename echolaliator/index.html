@@ -16,8 +16,96 @@
       <p>The first phrase gets no answer, because there is nothing to answer with yet. Give it a few and it gets interesting.</p>
       <label class="check"><input id="introHeadphones" type="checkbox"> I am wearing headphones <span class="small">(then it keeps listening while it plays; otherwise it waits its turn so it does not record itself)</span></label>
       <button id="start2" class="primary big">Start listening</button>
-      <p class="small">It will ask to use your microphone. Works best in Chrome. Nothing is uploaded: everything stays in this browser tab.</p>
+      <p class="small">It will ask to use your microphone. Works best in Chrome. Your recordings stay in this browser tab. One exception: to recognise spoken words, Chrome sends what the microphone hears to Google's speech service.</p>
     <button id="skipIntro" class="link">Not yet, let me look around first</button>
+  </div>
+</div>
+
+<div id="howModal" class="overlay" hidden>
+  <div class="howbox" role="dialog" aria-modal="true" aria-labelledby="howTitle">
+    <div class="drawer-head"><h2 id="howTitle">How it works</h2><button id="closeHow">Close</button></div>
+    <p>Sound goes in at the top and comes back out at the bottom. Almost everything in between happens in this browser tab (step 3b is the exception). Open any step to see what it really does and what it is built with.</p>
+    <details class="stage ">
+      <summary><span class="num">1</span><span class="st"><b>It listens</b><span>Your microphone, untouched: no noise removal, no automatic volume.</span></span></summary>
+      <div class="more">
+        <p>The browser hands over the raw microphone signal about a hundred times a second. The usual call-quality processing (echo cancellation, noise suppression, automatic gain) is switched off, because it mangles instruments.</p>
+        <p>Unless you tick “I am wearing headphones”, it stops listening while it plays, so it does not record its own answers.</p>
+        <ul class="tech"><li><a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_Audio_API" target="_blank" rel="noopener">Web Audio API</a></li><li><a href="https://developer.mozilla.org/en-US/docs/Web/API/AudioWorklet" target="_blank" rel="noopener">AudioWorklet</a></li><li><a href="https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia" target="_blank" rel="noopener">getUserMedia</a></li></ul>
+      </div>
+    </details>
+    <div class="flow-arrow" aria-hidden="true">↓</div>
+    <details class="stage ">
+      <summary><span class="num">2</span><span class="st"><b>It cuts what it hears into phrases</b><span>A phrase starts when you get louder than the threshold line and ends when you pause.</span></span></summary>
+      <div class="more">
+        <p>This is a plain noise gate. Sound above the line on the mic meter opens it; staying below the line for the pause time (0.6 seconds unless you change it) closes it, and that is also the moment it answers. A little audio from just before the gate opened is kept so attacks are not clipped.</p>
+        <p>Very short sounds and sounds that barely cross the line are thrown away. Both limits are in Settings.</p>
+        <ul class="tech"><li>level threshold (RMS)</li><li>silence timeout</li></ul>
+      </div>
+    </details>
+    <div class="flow-arrow" aria-hidden="true">↓</div>
+    <div class="parallel">
+    <details class="stage ">
+      <summary><span class="num">3a</span><span class="st"><b>It measures each phrase</b><span>Length, notes, pitch, key, tempo, brightness, roughness.</span></span></summary>
+      <div class="more">
+        <p>Classic signal processing, no machine learning. It runs in a few hundredths of a second.</p>
+        <p><b>Note onsets</b> are sudden changes in the spectrum where the level is rising (<a href="https://en.wikipedia.org/wiki/Spectral_flux" target="_blank" rel="noopener">spectral flux</a>). <b>Pitch</b> is tracked a hundred times a second with the YIN method, a refined autocorrelation (<a href="https://en.wikipedia.org/wiki/Pitch_detection_algorithm" target="_blank" rel="noopener">pitch detection</a>). <b>Key</b> is a guess made by comparing which notes you used with Krumhansl and Kessler's profiles of major and minor keys. <b>Tempo</b> is the beat length that your onsets line up with best, and <b>steadiness</b> is how well they line up.</p>
+        <p><b>Brightness</b> is the <a href="https://en.wikipedia.org/wiki/Spectral_centroid" target="_blank" rel="noopener">spectral centroid</a>; <b>roughness</b> combines <a href="https://en.wikipedia.org/wiki/Spectral_flatness" target="_blank" rel="noopener">spectral flatness</a> with how much of the phrase had no clear pitch. These and five more are squashed into seven “feel” numbers from 0 to 1: energy, speed, brightness, roughness, height, range and length. Similar and Opposite compare those seven numbers.</p>
+        <ul class="tech"><li>FFT</li><li>YIN</li><li>spectral flux</li><li>key profiles</li></ul>
+      </div>
+    </details>
+    <details class="stage ">
+      <summary><span class="num">3b</span><span class="st"><b>It listens for words</b><span>If you speak, the words are attached to the phrase.</span></span></summary>
+      <div class="more">
+        <p>The browser's own speech recogniser runs alongside. Words are matched to phrases by time. If the whole utterance is a command (“mode opposite”, “make a loop”, “stop”) it is obeyed and not kept.</p>
+        <p>In Chrome the recogniser sends audio to Google to be transcribed. This is the one part that does not stay on your computer; it needs Chrome, Edge or Safari.</p>
+        <ul class="tech"><li><a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_Speech_API" target="_blank" rel="noopener">Web Speech API</a></li></ul>
+      </div>
+    </details>
+    <details class="stage ai">
+      <summary><span class="num">3c</span><span class="st"><b>It gets a sense of what the sound is like</b><span>Only in “By meaning”. This is the one AI model.</span></span></summary>
+      <div class="more">
+        <p>CLAP is a neural network trained on sounds paired with written descriptions. It turns any sound, and any piece of text, into a list of 512 numbers, arranged so that a sound and words that describe it land close together. That lets “something calm” be compared directly with every phrase in the memory.</p>
+        <p>It is also where the feeling words on each phrase come from: each phrase is compared with a list of words (playful, sad, nervous, triumphant…) and tagged with the ones it matches more than your other phrases do.</p>
+        <p>The model (about 160 MB) is downloaded once and then runs on your own computer, in the background so the audio never waits for it.</p>
+        <ul class="tech"><li><a href="https://github.com/LAION-AI/CLAP" target="_blank" rel="noopener">CLAP</a></li><li><a href="https://huggingface.co/Xenova/clap-htsat-unfused" target="_blank" rel="noopener">the model used</a></li><li><a href="https://huggingface.co/docs/transformers.js" target="_blank" rel="noopener">Transformers.js</a></li><li><a href="https://onnxruntime.ai/" target="_blank" rel="noopener">ONNX Runtime</a></li><li><a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API" target="_blank" rel="noopener">Web Worker</a></li></ul>
+      </div>
+    </details>
+    </div>
+    <div class="flow-arrow" aria-hidden="true">↓</div>
+    <details class="stage ">
+      <summary><span class="num">4</span><span class="st"><b>It keeps everything</b><span>Every phrase goes into its memory, with all of the above attached.</span></span></summary>
+      <div class="more">
+        <p>The memory is just a list of recordings with their measurements and words. It lives in this tab and is gone when you close it, unless you save it to a file in Settings. Nothing is ever generated: this list is the only sound it can make.</p>
+        <p>The map on the right of the screen is this list, laid out by length and pitch.</p>
+        <ul class="tech"><li>in-memory audio buffers</li><li>JSON memory file</li></ul>
+      </div>
+    </details>
+    <div class="flow-arrow" aria-hidden="true">↓</div>
+    <details class="stage ">
+      <summary><span class="num">5</span><span class="st"><b>When you pause, it chooses an answer</b><span>One simple rule, picked with the buttons at the bottom.</span></span></summary>
+      <div class="more">
+        <p>Each button is a different rule for choosing one phrase from the memory:</p>
+        <ul>
+          <li><b>Same length</b>: the phrase closest in duration to yours.</li>
+          <li><b>Similar</b> / <b>Opposite</b>: the nearest, or furthest, in the seven feel numbers.</li>
+          <li><b>By meaning</b>: the closest match in the CLAP model, to your words if you spoke, otherwise to your sound.</li>
+          <li><b>Pick up my note</b>: a phrase that starts on the note you ended on.</li>
+          <li><b>Random</b> and <b>Echo</b>: what they say.</li>
+          <li><b>Loop</b>: your rhythm, snapped to a grid at your tempo, with each hit replaced by a note-length slice cut from some other phrase.</li>
+        </ul>
+        <p>It avoids repeating its previous answer, and once the memory is big enough it picks at random among its few best matches so the same input does not always get the same reply.</p>
+        <ul class="tech"><li>nearest-neighbour search</li><li>cosine similarity</li></ul>
+      </div>
+    </details>
+    <div class="flow-arrow" aria-hidden="true">↓</div>
+    <details class="stage ">
+      <summary><span class="num">6</span><span class="st"><b>It plays it back</b><span>The original recording, unaltered.</span></span></summary>
+      <div class="more">
+        <p>Answers are the recordings themselves, with a few thousandths of a second of fade at each end to avoid clicks. Loops are scheduled ahead of time on the audio clock, so their timing does not depend on how busy the page is.</p>
+        <ul class="tech"><li><a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_Audio_API" target="_blank" rel="noopener">Web Audio API</a></li></ul>
+      </div>
+    </details>
+    <p class="small">The whole thing is a few plain JavaScript files with no server behind it. <a href="https://github.com/ericrosenbaum/experiments/tree/claude/sharp-keller-lxtqir/echolaliator" target="_blank" rel="noopener">Read the source</a>.</p>
   </div>
 </div>
 
