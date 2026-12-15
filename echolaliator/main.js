@@ -1,66 +1,128 @@
-import { analyze, detectPitch, envelope, noteName } from './analysis.js';
+import { analyze, detectPitch, noteName, hzToMidi, NOTE_NAMES } from './analysis.js';
 import { MODES, choose, buildPattern, candidates, pickBest } from './respond.js';
 import { textToVec, contentWords, FEEL_WORDS, NEGATORS_RE } from './lexicon.js';
 import { createClap, dot } from './clap.js';
 import { createSpeech } from './speech.js';
 
 const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+};
 
-// ---------- settings ----------
+// ---------- modes and settings ----------
 const ALL_MODES = {
   ...MODES,
   pattern: {
-    label: 'pattern',
-    hint: 'Always turns your rhythm into a loop made of bits of other phrases.',
-    aliases: ['pattern', 'loop', 'rhythm', 'beat'],
+    hint: 'Play a rhythm. It keeps your rhythm, swaps in sounds from other phrases, and loops it at your tempo.',
+    aliases: ['pattern', 'loop', 'rhythm', 'beat', 'loop my rhythm'],
   },
 };
+const LABELS = {
+  duration: 'Same length', similar: 'Similar', opposite: 'Opposite', meaning: 'By meaning', pattern: 'Loop my rhythm',
+  pitch: 'Pick up my note', random: 'Random', echo: 'Echo',
+};
+const PRIMARY = ['duration', 'similar', 'opposite', 'meaning', 'pattern'];
 const SETTINGS = [
-  { key: 'pause', label: 'Pause before it answers', min: 0.2, max: 2, step: 0.05, unit: 's' },
-  { key: 'variety', label: 'Variety (choose among the best N)', min: 1, max: 8, step: 1, unit: '' },
-  { key: 'rhythm', label: 'How steady a rhythm must be to loop', min: 0.6, max: 1, step: 0.01, unit: '' },
-  { key: 'reps', label: 'Loop repeats', min: 1, max: 16, step: 1, unit: '×' },
-  { key: 'autoPattern', label: 'Join in with a loop when it hears a steady rhythm', check: true },
-  { key: 'headphones', label: 'I am on headphones (keep listening while it plays)', check: true },
-  { key: 'voiceCommands', label: 'Obey spoken commands', check: true },
-  { key: 'clap', label: 'Use the CLAP sound-and-word model for meaning mode and feeling tags (about 160 MB download the first time)', check: true },
+  { key: 'pause', label: 'How long you pause before it answers', min: 0.2, max: 2, step: 0.05, unit: ' s' },
+  { key: 'variety', label: 'Variety: choose among its best N matches', min: 1, max: 8, step: 1, unit: '' },
+  { key: 'reps', label: 'How many times a loop repeats', min: 1, max: 16, step: 1, unit: '×' },
+  { key: 'rhythm', label: 'How steady a rhythm must be before it joins in', min: 0.6, max: 1, step: 0.01, unit: '' },
+  { key: 'autoPattern', label: 'Join in with a loop whenever it hears a steady rhythm, in any mode', check: true },
+  { key: 'headphones', label: 'I am wearing headphones (keep listening while it plays)', check: true },
+  { key: 'voiceCommands', label: 'Obey voice commands', check: true },
 ];
 const S = Object.assign(
-  { mode: 'duration', threshold: -40, pause: 0.6, variety: 3, rhythm: 0.9, reps: 4, autoPattern: true, headphones: false, voiceCommands: true, clap: false },
+  { mode: 'duration', threshold: -40, pause: 0.6, variety: 3, rhythm: 0.9, reps: 4, autoPattern: true, headphones: false, voiceCommands: true, showHow: true, showCheat: true },
   JSON.parse(localStorage.getItem('echolaliator') || '{}'),
 );
 const save = () => localStorage.setItem('echolaliator', JSON.stringify(S));
 
 // ---------- state ----------
-let ctx, master, sr = 48000, speech = null;
+let ctx, master, sr = 48000, speech = null, started = false;
 const bank = [];
 let nextId = 1;
 let lastReply = null; // { phrase } or { pattern, source }
-let respondingFrom = 0, respondingUntil = 0; // AudioContext times
+let respondingUntil = 0; // AudioContext time
 let responseWallStart = 0;
 const sounding = new Set(); // live BufferSources
-const lit = []; // { id, from, to } for the visualisation
+const lit = []; // { id, from, to }: which phrases are sounding when
 let levelDb = -100, livePitch = 0;
 const live = new Float32Array(4096);
+let liveBars = [], livePeak = 0, liveChunks = 0;
+let lastItBubble = null;
 
+const STATES = { off: 'Off', listening: 'Listening', hearing: 'Hearing you', thinking: 'Thinking', answering: 'Answering' };
+let state = 'off';
 function setState(s) {
-  $('state').textContent = s;
-  $('state').className = 'state ' + s.split(' ')[0];
+  state = s;
+  $('state').textContent = STATES[s];
+  $('state').className = 'state ' + s;
 }
-function log(html) {
-  const li = document.createElement('li');
-  li.innerHTML = html;
-  $('log').prepend(li);
-  while ($('log').children.length > 40) $('log').lastChild.remove();
+const idle = () => setState(started ? 'listening' : 'off');
+
+// ---------- drawing phrases ----------
+// Colour is pitch class (C red, around the wheel), darker for low octaves.
+function pitchColor(midi) {
+  const pc = ((midi % 12) + 12) % 12;
+  const light = 34 + Math.max(0, Math.min(1, (midi - 36) / 60)) * 24;
+  return `hsl(${Math.round(pc * 30)}, 72%, ${Math.round(light)}%)`;
 }
-const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+function barEl(b, height) {
+  const s = el('span');
+  s.style.height = Math.max(3, Math.round(b.a * height)) + 'px';
+  if (b.m != null) s.style.background = pitchColor(b.m);
+  else if (b.n) s.className = 'noisy';
+  return s;
+}
+function waveEl(bars, height = 40) {
+  const w = el('div', 'wave');
+  w.style.height = height + 4 + 'px';
+  for (const b of bars) w.append(b.gap ? el('span', 'gap') : barEl(b, height));
+  return w;
+}
+
+// ---------- the conversation ----------
+function addTurn({ who, bars, words, note, onClick }) {
+  $('intro').hidden = true;
+  const t = el('div', 'turn ' + who);
+  t.append(el('div', 'who', who === 'you' ? 'You' : 'Echolaliator'));
+  const b = el(onClick ? 'button' : 'div', 'bubble');
+  if (onClick) { b.onclick = onClick; b.title = 'Click to hear it again'; }
+  if (bars) b.append(waveEl(bars));
+  const w = el('span', 'words', words ? `“${words}”` : '');
+  b.append(w);
+  t.append(b, el('div', 'note', note));
+  t.wordsEl = w;
+  pushTurn(t);
+  if (who === 'it') lastItBubble = b;
+  return t;
+}
+function addSys(text) { pushTurn(el('div', 'sys', text)); }
+function pushTurn(node) {
+  const talk = $('talk');
+  const nearEnd = talk.scrollHeight - talk.scrollTop - talk.clientHeight < 200;
+  $('turns').append(node);
+  while ($('turns').children.length > 80) $('turns').firstChild.remove();
+  if (nearEnd) talk.scrollTop = talk.scrollHeight;
+  if (matchMedia('(max-width: 900px)').matches) node.scrollIntoView({ block: 'center' });
+}
+const ago = (p) => {
+  const s = (Date.now() - p.at) / 1000;
+  if (s < 50) return 'a moment ago';
+  if (s < 90) return 'a minute ago';
+  return s < 3600 ? `${Math.round(s / 60)} minutes ago` : 'a while ago';
+};
+const describe = (p) =>
+  [p.duration.toFixed(1) + ' seconds', p.onsets.length + (p.onsets.length === 1 ? ' note' : ' notes'),
+    p.startPitch != null ? (noteName(p.startPitch) === noteName(p.endPitch) ? `on ${noteName(p.startPitch)}` : `${noteName(p.startPitch)} to ${noteName(p.endPitch)}`) : 'no clear pitch',
+    p.key && `sounds like ${p.key.name}`].filter(Boolean).join(' · ');
 
 // ---------- segmentation: level threshold + silence timeout ----------
 class Segmenter {
-  constructor(onPhrase) {
-    this.onPhrase = onPhrase;
-    this.reset();
-  }
+  constructor(onPhrase) { this.onPhrase = onPhrase; this.reset(); }
   reset() { this.active = false; this.chunks = []; this.pre = []; this.silent = 0; this.len = 0; }
   feed(chunk, db) {
     const loud = db > S.threshold;
@@ -99,7 +161,6 @@ const rmsDb = (c) => {
   for (let i = 0; i < c.length; i++) s += c[i] * c[i];
   return 10 * Math.log10(s / c.length + 1e-12);
 };
-
 const isResponding = () => ctx && ctx.currentTime < respondingUntil + 0.25;
 
 const liveSeg = new Segmenter((samples, startWall) => onLivePhrase(samples, startWall));
@@ -107,17 +168,25 @@ function onMicChunk(chunk) {
   levelDb = rmsDb(chunk);
   live.copyWithin(0, chunk.length);
   live.set(chunk, live.length - chunk.length);
-  if (!S.headphones && isResponding()) { liveSeg.reset(); return; } // don't record ourselves
+  if (!S.headphones && isResponding()) { liveSeg.reset(); liveBars = []; return; } // don't record ourselves
   const ev = liveSeg.feed(chunk, levelDb);
-  if (ev === 'start') setState('hearing you');
-  else if (ev === 'end' && $('state').textContent === 'hearing you') setState('listening'); // too short to keep
+  if (ev === 'start') { setState('hearing'); liveBars = []; livePeak = 0; liveChunks = 0; }
+  else if (ev === 'end') { liveBars = []; if (state === 'hearing') idle(); } // too short to keep
+  if (liveSeg.active) {
+    for (let i = 0; i < chunk.length; i++) livePeak = Math.max(livePeak, Math.abs(chunk[i]));
+    if (++liveChunks % 5 === 0) {
+      liveBars.push({ a: Math.sqrt(Math.min(1, livePeak * 2.5)), m: livePitch ? hzToMidi(livePitch) : null, n: false });
+      if (liveBars.length > 110) liveBars.shift();
+      livePeak = 0;
+    }
+  }
 }
 
-// ---------- the bank ----------
+// ---------- its memory (the bank) ----------
 function addPhrase(samples) {
   const buffer = ctx.createBuffer(1, samples.length, sr);
   buffer.copyToChannel(samples, 0);
-  const p = { id: nextId++, buffer, env: envelope(samples), text: null, textVec: null, ...analyze(samples, sr) };
+  const p = { id: nextId++, at: Date.now(), buffer, text: null, textVec: null, ...analyze(samples, sr) };
   bank.push(p);
   embedSound(p);
   renderBank();
@@ -126,23 +195,26 @@ function addPhrase(samples) {
 function removePhrase(p) {
   const i = bank.indexOf(p);
   if (i >= 0) bank.splice(i, 1);
+  if (p.turn) p.turn.remove();
   renderBank();
 }
 function setText(p, text) {
   p.text = text;
   const t = textToVec(text);
   p.textVec = t ? t.vec : null;
+  if (p.turn) p.turn.wordsEl.textContent = `“${text}”`;
   embedWords(p);
   renderBank();
 }
+
 // ---------- CLAP: sounds and words in one embedding space ----------
-// Optional. Each phrase gets an embedding of its sound (p.emb) and, if it has
-// words, of the words (p.textEmb). A spoken or typed request is embedded as
-// text and compared with the sounds directly.
-let clap = null, feelEmb = null;
+// Loaded the first time "By meaning" is chosen. Each phrase gets an embedding
+// of its sound (p.emb) and, if it has words, of the words (p.textEmb). A
+// spoken or typed request is embedded as text and compared with the sounds.
+let clap = null, feelEmb = null, clapStatus = '';
 function initClap() {
   if (clap) return;
-  clap = createClap((s) => { $('clapstatus').textContent = '· CLAP model: ' + s; });
+  clap = createClap((s) => { clapStatus = s; renderModes(); });
   clap.whenReady.then(async (ok) => {
     if (!ok) return;
     feelEmb = await clap.embedText(FEEL_WORDS.map((w) => `a ${w} sound`));
@@ -164,8 +236,8 @@ function embedWords(p) {
   if (!clap || clap.failed) return;
   clap.embedText([p.text]).then(([e]) => { p.textEmb = e; }).catch(() => {});
 }
-// Some words match every sound a little ("playful" scores high for anything),
-// so a phrase is tagged with the words it matches more than the rest of the bank does.
+// Some words match every sound a little, so a phrase is described by the
+// words it matches more than the rest of the bank does.
 function feelTags(p) {
   if (!p.feel) return [];
   const others = bank.filter((b) => b.feel);
@@ -179,48 +251,43 @@ function feelTags(p) {
 }
 const within = (promise, ms) => Promise.race([promise, new Promise((r) => setTimeout(() => r(null), ms))]);
 
-// Meaning mode with CLAP. Returns null when it cannot answer, and the
-// hand-made lexicon takes over.
+// Returns null when it cannot answer; the hand-made word list takes over.
 async function clapMeaning(q) {
   if (!clap || !clap.ready) return null;
   const cands = candidates(q, bank, lastReply && lastReply.phrase && lastReply.phrase.id).filter((c) => c.emb);
   if (!cands.length) return null;
-  const feel = (p) => feelTags(p).join(', ') || 'no clear feel';
+  const feel = (p) => feelTags(p).join(' and ');
   if (q.text) {
     const said = contentWords(q.text);
-    if (cands.some((c) => c.text && contentWords(c.text).some((w) => said.includes(w)))) return null; // exact word heard before: keep that simple rule
+    if (cands.some((c) => c.text && contentWords(c.text).some((w) => said.includes(w)))) return null; // an exact word it has heard: keep that simple rule
     const clean = q.text.replace(NEGATORS_RE, ' ').replace(/\s+/g, ' ').trim();
     const negate = clean !== q.text.trim() && clean.length > 0;
     const got = await within(clap.embedText([clean || q.text]).catch(() => null), 4000);
     if (!got) return null;
     const t = got[0];
     if (!negate) {
-      // words that mean something close to words it has heard
       const spoken = cands.filter((c) => c.textEmb).map((c) => ({ c, s: dot(t, c.textEmb) })).sort((a, b) => b.s - a.s)[0];
-      if (spoken && spoken.s >= 0.68) return { phrase: spoken.c, why: `“${clean}” ≈ “${spoken.c.text}” (${spoken.s.toFixed(2)})` };
+      if (spoken && spoken.s >= 0.68) return { phrase: spoken.c, why: `“${clean}” means something close to “${spoken.c.text}”, which it heard before.` };
     }
     const p = pickBest(cands, (c) => (negate ? 1 : -1) * dot(t, c.emb), S.variety);
-    return { phrase: p, why: `${negate ? 'least like ' : ''}“${clean}” → sound that is ${feel(p)} (${dot(t, p.emb).toFixed(2)})` };
+    return { phrase: p, why: `${negate ? 'The sound least like' : 'The sound closest to'} “${clean}”${feel(p) ? `. To it, this one sounds ${feel(p)}.` : '.'}` };
   }
   const e = q.emb || (q.embP && (await within(q.embP, 4000)));
   if (!e) return null;
   const p = pickBest(cands, (c) => -dot(e, c.emb), S.variety);
-  return { phrase: p, why: `sounds alike (${dot(e, p.emb).toFixed(2)}): ${feel(q)} → ${feel(p)}` };
+  return { phrase: p, why: `The phrase that sounds most like yours${feel(p) ? ` (${feel(p)})` : ''}.` };
 }
 
-const facts = (p) =>
-  [p.duration.toFixed(1) + 's', p.onsets.length + (p.onsets.length === 1 ? ' hit' : ' hits'),
-    p.startPitch != null ? `${noteName(p.startPitch)}→${noteName(p.endPitch)}` : 'unpitched',
-    p.key && p.key.name, p.bpm && p.regularity >= S.rhythm && p.bpm + ' bpm'].filter(Boolean).join(' · ');
-
+// ---------- hearing a phrase ----------
 let lastPhrase = null; // most recent live phrase, for late transcripts and "make a loop"
 async function onLivePhrase(samples, startWall) {
   const p = addPhrase(samples);
   p.endWall = performance.now();
   lastPhrase = p;
+  p.turn = addTurn({ who: 'you', bars: p.bars, note: describe(p), onClick: () => playPhrase(p) });
   // Was someone talking during this phrase? Then wait briefly for the words.
   if (speech && speech.lastActivity > startWall - 200) {
-    setState('transcribing');
+    setState('thinking');
     const text = await speech.waitFinal(1800);
     if (text && handleText(p, text)) return; // it was a command
   }
@@ -236,29 +303,38 @@ function onStrayFinal(text, startedAt) {
     if (cmd) { removePhrase(lastPhrase); runCommand(cmd, text); } else setText(lastPhrase, text);
   } else if (cmd) runCommand(cmd, text);
 }
-
 // Returns true if the text was a command (and the phrase should not be answered).
 function handleText(p, text) {
   const cmd = S.voiceCommands && parseCommand(text);
-  if (cmd) { removePhrase(p); setState('listening'); runCommand(cmd, text); return true; }
+  if (cmd) { removePhrase(p); idle(); runCommand(cmd, text); return true; }
   setText(p, text);
   return false;
 }
 
 // ---------- answering ----------
 async function respond(q) {
-  const wantsLoop = S.mode === 'pattern' || (S.autoPattern && q.onsets.length >= 5 && q.regularity >= S.rhythm);
-  if (wantsLoop && q.onsets.length >= 3 && startPattern(q)) return;
+  const steady = q.onsets.length >= 5 && q.regularity >= S.rhythm;
+  if ((S.mode === 'pattern' || (S.autoPattern && steady)) && q.onsets.length >= 3) {
+    const why = S.mode === 'pattern' ? 'Your rhythm, played with sounds from other phrases.'
+      : 'You played a steady rhythm, so it joined in: your rhythm, with sounds from other phrases. (You can turn this off in More options.)';
+    if (startPattern(q, why)) return;
+  }
   let r = null;
   if (S.mode === 'meaning' && clap && clap.ready) { setState('thinking'); r = await clapMeaning(q); }
   r = r || choose(S.mode === 'pattern' ? 'duration' : S.mode, q, bank, { variety: S.variety, lastReplyId: lastReply && lastReply.phrase && lastReply.phrase.id });
-  if (!r) { log(`#${q.id} recorded. Nothing else to answer with yet; keep going.`); setState('listening'); return; }
-  playPhrase(r.phrase);
-  lastReply = { phrase: r.phrase };
-  log(`<b>${ALL_MODES[S.mode].label}</b>: #${q.id} → #${r.phrase.id} <span>(${esc(r.why)})</span>`);
+  if (!r) {
+    addSys(bank.length < 2 ? 'Kept. That was the first phrase, so there is nothing to answer with yet. Play another.' : 'Kept. Nothing else to answer with yet.');
+    return idle();
+  }
+  answerWith(r.phrase, r.why);
+}
+function answerWith(p, why) {
+  playPhrase(p);
+  lastReply = { phrase: p };
+  addTurn({ who: 'it', bars: p.bars, words: p.text, note: `${why} You ${p.text ? 'said' : 'played'} it ${ago(p)}.`, onClick: () => playPhrase(p) });
 }
 
-function startPattern(source, quiet) {
+function startPattern(source, why) {
   const pattern = buildPattern(source, bank);
   if (!pattern) return false;
   stopAll();
@@ -270,9 +346,16 @@ function startPattern(source, quiet) {
       lit.push({ id: ev.phrase.id, from: when, to: when + ev.dur });
     }
   }
-  markResponding(t0, t0 + S.reps * pattern.loopLen);
+  markResponding(t0 + S.reps * pattern.loopLen);
   lastReply = { pattern, source };
-  if (!quiet) log(`<b>pattern</b>: #${source.id} → ${pattern.events.length} hits at ${pattern.bpm} bpm, ${S.reps}×`);
+  // draw the loop as the slices it is made of
+  const bars = [];
+  for (const ev of pattern.events) {
+    const n = ev.phrase.bars.length, a = Math.floor((ev.offset / ev.phrase.duration) * n);
+    const b = Math.max(a + 1, Math.ceil(((ev.offset + ev.dur) / ev.phrase.duration) * n));
+    bars.push(...ev.phrase.bars.slice(a, b), { gap: true });
+  }
+  addTurn({ who: 'it', bars: bars.slice(0, 140), note: `${why} ${pattern.events.length} hits at ${pattern.bpm} beats per minute, ${S.reps} times round.`, onClick: () => startPattern(source, 'The same rhythm again, with a new choice of sounds.') });
   return true;
 }
 
@@ -289,16 +372,17 @@ function playSlice(buffer, when, offset = 0, dur = buffer.duration - offset) {
   src.onended = () => sounding.delete(src);
 }
 function playPhrase(p) {
+  ensureAudio();
   stopAll();
   const when = ctx.currentTime + 0.05;
   playSlice(p.buffer, when);
   lit.push({ id: p.id, from: when, to: when + p.duration });
-  markResponding(when, when + p.duration);
+  markResponding(when + p.duration);
 }
-function markResponding(from, to) {
-  respondingFrom = from; respondingUntil = to;
+function markResponding(until) {
+  respondingUntil = until;
   responseWallStart = performance.now();
-  setState('responding');
+  setState('answering');
 }
 function stopAll() {
   for (const s of sounding) { try { s.stop(); } catch {} }
@@ -312,7 +396,7 @@ function parseCommand(text) {
   const t = text.toLowerCase().replace(/[^a-z ]/g, '').replace(/\s+/g, ' ').trim();
   const m = t.match(/^(?:mode|switch to|go to|change to)\s+(.+?)(?:\s+mode)?$/) || t.match(/^(.+?)\s+mode$/);
   if (m) {
-    const key = Object.keys(ALL_MODES).find((k) => k === m[1] || ALL_MODES[k].label === m[1] || ALL_MODES[k].aliases.includes(m[1]));
+    const key = Object.keys(ALL_MODES).find((k) => k === m[1] || LABELS[k].toLowerCase() === m[1] || ALL_MODES[k].aliases.includes(m[1]));
     if (key) return { type: 'mode', mode: key };
   }
   if (/^(stop|stop it|quiet|be quiet|shush)$/.test(t)) return { type: 'stop' };
@@ -324,30 +408,98 @@ function parseCommand(text) {
   return null;
 }
 function runCommand(cmd, text) {
-  log(`heard command: “${esc(text)}”`);
+  addSys(`Command: “${text}”`);
   const musical = () => [...bank].reverse().find((p) => !p.text && p.onsets.length >= 3);
   if (cmd.type === 'mode') setMode(cmd.mode);
-  else if (cmd.type === 'stop') { stopAll(); setState('listening'); }
-  else if (cmd.type === 'again' && lastReply) lastReply.pattern ? startPattern(lastReply.source) : playPhrase(lastReply.phrase);
-  else if (cmd.type === 'loop') { const q = musical(); if (q) startPattern(q); else log('no phrase with a rhythm to loop yet'); }
-  else if (cmd.type === 'shuffle' && lastReply && lastReply.pattern) startPattern(lastReply.source);
+  else if (cmd.type === 'stop') { stopAll(); idle(); }
+  else if (cmd.type === 'again' && lastReply) lastReply.pattern ? startPattern(lastReply.source, 'The same loop again.') : answerWith(lastReply.phrase, 'Again, as asked.');
+  else if (cmd.type === 'loop') { const q = musical(); if (!q || !startPattern(q, 'A loop from the rhythm of your last phrase.')) addSys('Nothing with a rhythm to loop yet.'); }
+  else if (cmd.type === 'shuffle' && lastReply && lastReply.pattern) startPattern(lastReply.source, 'Same rhythm, different sounds.');
   else if (cmd.type === 'tempo' && lastReply && lastReply.pattern) {
-    const src = { ...lastReply.source, period: lastReply.pattern.period * cmd.factor };
-    startPattern(src);
-  } else if (cmd.type === 'clear') { stopAll(); bank.length = 0; lastReply = lastPhrase = null; renderBank(); setState('listening'); }
+    startPattern({ ...lastReply.source, period: lastReply.pattern.period * cmd.factor }, cmd.factor < 1 ? 'Faster.' : 'Slower.');
+  } else if (cmd.type === 'clear') clearBank();
+}
+function clearBank() {
+  stopAll(); bank.length = 0; lastReply = lastPhrase = null;
+  $('turns').replaceChildren();
+  renderBank(); idle();
+  addSys('Memory emptied.');
 }
 
 // Typed text: a command, or words to answer as if they had been spoken.
 async function sayTyped(text) {
-  if (!text.trim() || !ensureAudio()) return;
+  if (!text.trim()) return;
+  ensureAudio();
   const cmd = parseCommand(text);
   if (cmd) return runCommand(cmd, text);
-  if (!bank.length) return log('the bank is empty: play something first');
+  addTurn({ who: 'you', words: text, note: 'typed' });
+  if (!bank.length) return addSys('Its memory is empty: play something first.');
   const q = { id: -1, text, duration: 1.5, tags: [], vec: { energy: 0.5, speed: 0.5, bright: 0.5, rough: 0.5, height: 0.5, range: 0.5, length: 0.5 } };
   const r = (await clapMeaning(q)) || choose('meaning', q, bank, { variety: S.variety });
-  playPhrase(r.phrase);
-  lastReply = { phrase: r.phrase };
-  log(`<b>typed</b>: “${esc(text)}” → #${r.phrase.id} <span>(${esc(r.why)})</span>`);
+  answerWith(r.phrase, r.why);
+}
+
+// ---------- saving and loading the memory ----------
+function b64(bytes) {
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+function exportBank() {
+  if (!bank.length) return addSys('Nothing to save yet.');
+  const phrases = bank.map((p) => {
+    const x = p.buffer.getChannelData(0), pcm = new Int16Array(x.length);
+    for (let i = 0; i < x.length; i++) pcm[i] = Math.max(-32767, Math.min(32767, Math.round(x[i] * 32767)));
+    return { text: p.text, pcm16: b64(new Uint8Array(pcm.buffer)) };
+  });
+  const blob = new Blob([JSON.stringify({ format: 'echolaliator-memory', version: 1, sampleRate: sr, phrases })], { type: 'application/json' });
+  const a = el('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `echolaliator-memory-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  addSys(`Saved ${bank.length} phrases to a file.`);
+}
+async function resample(samples, from) {
+  if (from === sr) return samples;
+  const off = new OfflineAudioContext(1, Math.ceil((samples.length * sr) / from), sr);
+  const buf = off.createBuffer(1, samples.length, from);
+  buf.copyToChannel(samples, 0);
+  const src = off.createBufferSource();
+  src.buffer = buf; src.connect(off.destination); src.start();
+  return (await off.startRendering()).getChannelData(0).slice();
+}
+async function importBank(file) {
+  ensureAudio();
+  try {
+    const d = JSON.parse(await file.text());
+    if (d.format !== 'echolaliator-memory' || !Array.isArray(d.phrases)) throw new Error('not a memory file');
+    for (const ph of d.phrases) {
+      const bin = atob(ph.pcm16), bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const pcm = new Int16Array(bytes.buffer), x = new Float32Array(pcm.length);
+      for (let i = 0; i < pcm.length; i++) x[i] = pcm[i] / 32767;
+      const p = addPhrase(await resample(x, d.sampleRate));
+      if (ph.text) setText(p, ph.text);
+    }
+    addSys(`Loaded ${d.phrases.length} phrases from ${file.name}.`);
+  } catch (e) {
+    addSys(`Could not load ${file.name}: ${e.message}.`);
+  }
+}
+async function addFiles(files) {
+  ensureAudio();
+  for (const f of files) {
+    try {
+      const buf = await ctx.decodeAudioData(await f.arrayBuffer());
+      const x = buf.getChannelData(0);
+      const before = bank.length;
+      const seg = new Segmenter((samples) => addPhrase(samples));
+      for (let i = 0; i + 512 <= x.length; i += 512) { const c = x.slice(i, i + 512); seg.feed(c, rmsDb(c)); }
+      for (let i = 0; i < (S.pause * sr) / 512 + 2; i++) seg.feed(new Float32Array(512), -120); // flush the last phrase
+      addSys(`${f.name}: found ${bank.length - before} phrase(s).`);
+    } catch { addSys(`Could not read ${f.name}.`); }
+  }
 }
 
 // ---------- audio setup ----------
@@ -359,159 +511,197 @@ function ensureAudio() {
     master.connect(ctx.destination);
   }
   ctx.resume();
-  return true;
 }
+let micStream = null, micNode = null;
 async function start() {
+  if (started) return stopListening();
   ensureAudio();
-  $('start').disabled = true;
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
-    await ctx.audioWorklet.addModule('capture-worklet.js');
-    const node = new AudioWorkletNode(ctx, 'capture');
-    ctx.createMediaStreamSource(stream).connect(node);
-    const mute = ctx.createGain();
-    mute.gain.value = 0;
-    node.connect(mute).connect(ctx.destination); // keeps the worklet running; silent
-    node.port.onmessage = (e) => onMicChunk(e.data);
+    micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    if (!micNode) {
+      await ctx.audioWorklet.addModule('capture-worklet.js');
+      micNode = new AudioWorkletNode(ctx, 'capture');
+      const mute = ctx.createGain();
+      mute.gain.value = 0;
+      micNode.connect(mute).connect(ctx.destination); // keeps the worklet running; silent
+      micNode.port.onmessage = (e) => started && onMicChunk(e.data);
+    }
+    micStream.source = ctx.createMediaStreamSource(micStream);
+    micStream.source.connect(micNode);
   } catch (err) {
-    $('start').disabled = false;
-    setState('off');
-    log('could not open the microphone: ' + esc(err.message));
+    addSys('Could not open the microphone: ' + err.message);
     return;
   }
-  $('start').textContent = 'Listening';
-  setState('listening');
-  speech = createSpeech({
-    onInterim: (t) => { $('heard').textContent = t ? `“${t}”` : ''; },
-    onFinal: onStrayFinal,
-    onStatus: (s) => { $('speechstatus').textContent = '· ' + s; },
-  });
-}
-
-async function addFiles(files) {
-  ensureAudio();
-  for (const f of files) {
-    const buf = await ctx.decodeAudioData(await f.arrayBuffer());
-    const x = buf.getChannelData(0);
-    const seg = new Segmenter((samples) => addPhrase(samples));
-    const before = bank.length;
-    for (let i = 0; i + 512 <= x.length; i += 512) { const c = x.slice(i, i + 512); seg.feed(c, rmsDb(c)); }
-    for (let i = 0; i < (S.pause * sr) / 512 + 2; i++) seg.feed(new Float32Array(512), -120); // flush the last phrase
-    log(`${esc(f.name)}: added ${bank.length - before} phrase(s)`);
+  started = true;
+  $('start').textContent = 'Stop listening';
+  $('start').classList.remove('primary');
+  $('intro').hidden = true;
+  if (!$('turns').children.length) addSys('Listening. Play or sing a short phrase, then pause.');
+  idle();
+  if (!speech) {
+    speech = createSpeech({
+      onInterim: (t) => { if (t) $('liveNote').textContent = `“${t}”`; },
+      onFinal: onStrayFinal,
+      onStatus: (s) => { $('speechstatus').textContent = s === 'listening for speech' ? '' : 'Voice commands are unavailable: ' + s + '.'; },
+    });
   }
+}
+function stopListening() {
+  started = false;
+  stopAll();
+  liveSeg.reset(); liveBars = []; levelDb = -100;
+  if (micStream) { micStream.source.disconnect(); micStream.getTracks().forEach((t) => t.stop()); micStream = null; }
+  $('start').textContent = 'Start listening';
+  $('start').classList.add('primary');
+  idle();
 }
 
 // ---------- UI ----------
 function setMode(mode) {
   S.mode = mode; save();
-  for (const b of $('modes').children) b.classList.toggle('on', b.dataset.mode === mode);
-  $('hint').textContent = ALL_MODES[mode].hint;
+  if (mode === 'meaning') initClap();
+  renderModes();
+}
+function renderModes() {
+  const loading = clap && !clap.ready && !clap.failed;
+  $('modes').replaceChildren(...PRIMARY.map((key) => {
+    const b = el('button', key === S.mode ? 'on' : '', LABELS[key]);
+    if (key === 'meaning' && loading) b.prepend(el('span', 'spinner'));
+    b.onclick = () => setMode(key);
+    return b;
+  }));
+  $('moreModes').replaceChildren(...Object.keys(ALL_MODES).filter((k) => !PRIMARY.includes(k)).map((key) => {
+    const b = el('button', key === S.mode ? 'on' : '');
+    b.append(el('span', '', LABELS[key]), el('span', 'small', ALL_MODES[key].hint));
+    b.onclick = () => setMode(key);
+    return b;
+  }));
+  $('moreBtn').textContent = PRIMARY.includes(S.mode) ? 'More options' : `More options · ${LABELS[S.mode]}`;
+  $('moreBtn').classList.toggle('on', !PRIMARY.includes(S.mode));
+  let hint = ALL_MODES[S.mode].hint;
+  if (S.mode === 'meaning') {
+    if (loading) hint = `Getting the model that connects words and sounds (about 160 MB, only the first time): ${clapStatus}. Until then it uses a small built-in word list.`;
+    else if (clap && clap.failed) hint = 'The words-and-sounds model could not be loaded, so it is using a small built-in word list. ' + hint;
+    else hint = 'Say or type something like “something calm” or “not noisy” and it finds the sound that fits. If you play instead, it answers with the phrase that sounds most alike.';
+  }
+  $('hint').textContent = hint;
 }
 function buildUI() {
-  for (const [key, m] of Object.entries(ALL_MODES)) {
-    const b = document.createElement('button');
-    b.textContent = m.label; b.dataset.mode = key;
-    b.onclick = () => setMode(key);
-    $('modes').append(b);
-  }
-  setMode(ALL_MODES[S.mode] ? S.mode : 'duration');
-  if (S.clap) initClap();
+  renderModes();
+  if (S.mode === 'meaning') initClap();
   for (const s of SETTINGS) {
     if (s.check) {
-      const l = document.createElement('label');
-      l.className = 'check';
-      l.innerHTML = `<input type="checkbox"> ${s.label}`;
-      l.firstChild.checked = S[s.key];
-      l.firstChild.onchange = (e) => { S[s.key] = e.target.checked; save(); if (s.key === 'clap' && S.clap) initClap(); };
+      const l = el('label', 'check'), i = el('input');
+      i.type = 'checkbox'; i.checked = S[s.key];
+      i.onchange = () => { S[s.key] = i.checked; save(); if (s.key === 'headphones') $('introHeadphones').checked = i.checked; };
+      if (s.key === 'headphones') i.id = 'setHeadphones';
+      l.append(i, ' ' + s.label);
       $('settings').append(l);
     } else {
-      const l = document.createElement('label'), i = document.createElement('input'), o = document.createElement('output');
-      l.textContent = s.label;
+      const l = el('label', '', s.label), i = el('input'), o = el('output');
       Object.assign(i, { type: 'range', min: s.min, max: s.max, step: s.step, value: S[s.key] });
+      i.setAttribute('aria-label', s.label);
       const show = () => { o.textContent = S[s.key] + s.unit; };
-      i.oninput = () => { S[s.key] = +i.value; save(); show(); renderBank(); };
+      i.oninput = () => { S[s.key] = +i.value; save(); show(); };
       show();
       $('settings').append(l, i, o);
     }
   }
+  $('introHeadphones').checked = S.headphones;
+  $('introHeadphones').onchange = (e) => { S.headphones = e.target.checked; save(); $('setHeadphones').checked = S.headphones; };
   $('threshold').value = S.threshold;
   $('threshold').oninput = (e) => { S.threshold = +e.target.value; save(); };
   $('start').onclick = start;
-  $('files').onchange = (e) => addFiles([...e.target.files]);
+  $('start2').onclick = start;
+
+  const showHow = (v) => { S.showHow = v; save(); $('how').hidden = !v; };
+  const showCheat = (v) => { S.showCheat = v; save(); $('cheat').hidden = !v; $('cheatBtn').classList.toggle('on', v); };
+  showHow(S.showHow); showCheat(S.showCheat);
+  $('hideHow').onclick = () => showHow(false);
+  $('howBtn').onclick = () => showHow(!S.showHow);
+  $('hideCheat').onclick = () => showCheat(false);
+  $('cheatBtn').onclick = () => { showCheat(!S.showCheat); if (S.showCheat) $('cheat').scrollIntoView({ block: 'nearest' }); };
+
+  const drawer = (open) => { $('drawer').hidden = !open; if (open) $('closeDrawer').focus(); else $('moreBtn').focus(); };
+  $('moreBtn').onclick = () => drawer($('drawer').hidden);
+  $('closeDrawer').onclick = () => drawer(false);
+  $('drawer').onkeydown = (e) => { if (e.key === 'Escape') drawer(false); };
+
+  $('files').onchange = (e) => { addFiles([...e.target.files]); e.target.value = ''; };
+  $('importFile').onchange = (e) => { if (e.target.files[0]) importBank(e.target.files[0]); e.target.value = ''; };
+  $('exportBtn').onclick = exportBank;
+  $('clearBtn').onclick = () => { if (confirm('Forget every phrase it has kept?')) clearBank(); };
   $('sayform').onsubmit = (e) => { e.preventDefault(); sayTyped($('say').value); $('say').value = ''; };
-  $('viz').onclick = (e) => {
-    const r = $('viz').getBoundingClientRect(), k = $('viz').width / r.width;
-    const x = (e.clientX - r.left) * k, y = (e.clientY - r.top) * k;
-    const hit = bank.find((p) => { const c = ringPos(p); return Math.hypot(x - c.x, y - c.y) < c.r + 8; });
-    if (hit && ensureAudio()) playPhrase(hit);
-  };
+
+  $('key').replaceChildren(...NOTE_NAMES.map((n, i) => { const s = el('span', '', n); s.style.background = pitchColor(60 + i); return s; }));
 }
 
 function renderBank() {
-  $('count').textContent = bank.length ? `${bank.length} phrases · click one to hear it` : '· empty';
+  $('count').textContent = bank.length ? `· ${bank.length} phrase${bank.length === 1 ? '' : 's'}` : '';
+  $('mapEmpty').hidden = bank.length > 0;
+  // the map: x is length, y is pitch
+  for (const d of [...$('map').querySelectorAll('.dot')]) d.remove();
+  for (const p of bank) {
+    const d = el('button', 'dot');
+    const x = Math.max(0, Math.min(1, (Math.log2(p.duration) - Math.log2(0.2)) / (Math.log2(12) - Math.log2(0.2))));
+    const jitter = ((p.id * 37) % 11) / 11;
+    const y = p.medPitch != null ? 0.72 - Math.max(0, Math.min(1, (p.medPitch - 36) / 60)) * 0.64 : 0.84 + jitter * 0.1;
+    d.style.left = 5 + x * 90 + '%';
+    d.style.top = y * 100 + '%';
+    if (p.medPitch != null) d.style.background = pitchColor(p.medPitch);
+    else if (p.vec.rough > 0.6) d.classList.add('noisy');
+    if (p.text) d.classList.add('said');
+    d.dataset.id = p.id;
+    d.title = (p.text ? `“${p.text}” · ` : '') + describe(p);
+    d.setAttribute('aria-label', 'Play phrase: ' + d.title);
+    d.onclick = () => playPhrase(p);
+    $('map').append(d);
+  }
+  // the full list, in the drawer
   $('bank').replaceChildren(...[...bank].reverse().map((p) => {
-    const d = document.createElement('div');
-    d.className = 'card'; d.dataset.id = p.id;
-    const bars = [...p.env].map((v, i) => `<rect x="${i}" y="${17 - v * 17}" width="0.7" height="${Math.max(0.5, v * 34)}"/>`).join('');
-    const ticks = p.onsets.map((t) => `<rect x="${(t / p.duration) * 60}" y="0" width="0.25" height="34" fill="#ffb454"/>`).join('');
-    d.innerHTML = `<svg viewBox="0 0 60 34" preserveAspectRatio="none" fill="${hue(p)}">${bars}${ticks}</svg>
-      <div><b>#${p.id}</b> <span class="facts">${facts(p)}</span></div>
-      ${p.text ? `<div class="text">“${esc(p.text)}”</div>` : ''}
-      <div>${feelTags(p).map((t) => `<span class="tag feel">${t}</span>`).join('')}${p.tags.map((t) => `<span class="tag">${t}</span>`).join('')}</div>
-      <button class="del" title="Remove from the bank">×</button>`;
-    d.onclick = () => ensureAudio() && playPhrase(p);
-    d.querySelector('.del').onclick = (e) => { e.stopPropagation(); removePhrase(p); };
-    return d;
+    const c = el('div', 'card'), play = el('button', 'play'), del = el('button', 'del', 'Remove');
+    const tags = [...feelTags(p), ...p.tags].join(', ');
+    play.append(waveEl(p.bars, 26), el('span', 'facts', (p.text ? `“${p.text}” · ` : '') + describe(p) + (tags ? ' · ' + tags : '')));
+    play.onclick = () => playPhrase(p);
+    del.onclick = () => removePhrase(p);
+    c.append(play, del);
+    return c;
   }));
 }
 
-// ---------- visualisation ----------
-// A nod to the original: a centre circle whose colour is the pitch you are
-// playing and whose size is the level, surrounded by one ring per stored
-// phrase, placed around the circle by pitch. Rings light up and spin when played.
-const hue = (p) => (p.medPitch == null ? '#8a8d9c' : `hsl(${(((p.medPitch % 12) + 12) % 12) * 30}, 75%, 62%)`);
-function ringPos(p) {
-  const c = $('viz').width / 2;
-  const a = (p.medPitch != null ? (p.medPitch - 36) / 60 : 0.02 + p.vec.bright * 0.1 - 0.12) * 2 * Math.PI - Math.PI / 2;
-  const d = 230 + ((p.id * 67) % 230);
-  return { x: c + Math.cos(a) * d, y: c + Math.sin(a) * d, r: 10 + Math.sqrt(p.duration) * 13 };
-}
-let pitchTick = 0;
-function draw() {
-  requestAnimationFrame(draw);
-  const cv = $('viz'), g = cv.getContext('2d'), c = cv.width / 2;
+// ---------- the animation loop: meter, live waveform, highlights ----------
+let tick = 0, liveDrawn = 0;
+function frame() {
+  requestAnimationFrame(frame);
   const now = ctx ? ctx.currentTime : 0;
-  g.clearRect(0, 0, cv.width, cv.height);
-  if (ctx && pitchTick++ % 3 === 0) livePitch = levelDb > S.threshold ? detectPitch(live, sr) : 0;
+  if (ctx && tick++ % 3 === 0) livePitch = started && levelDb > S.threshold ? detectPitch(live, sr) : 0;
 
-  const lvl = Math.max(0, Math.min(1, (levelDb + 70) / 70));
+  const lvl = Math.max(0, Math.min(1, (levelDb + 70) / 60));
   $('level').style.width = lvl * 100 + '%';
   $('level').classList.toggle('loud', levelDb > S.threshold);
 
-  for (const p of bank) {
-    const { x, y, r } = ringPos(p);
-    const playing = lit.some((l) => l.id === p.id && now >= l.from && now < l.to);
-    g.lineWidth = playing ? 9 : 4;
-    g.strokeStyle = hue(p);
-    g.globalAlpha = playing ? 1 : 0.55;
-    g.beginPath();
-    if (playing) { const a = now * 7; g.arc(x, y, r, a, a + Math.PI * 1.5); } else g.arc(x, y, r, 0, 2 * Math.PI);
-    g.stroke();
-    if (playing) { g.globalAlpha = 0.25; g.fillStyle = hue(p); g.beginPath(); g.arc(x, y, r, 0, 2 * Math.PI); g.fill(); }
-    g.globalAlpha = 0.8; g.fillStyle = '#c9cbd6'; g.font = '20px system-ui'; g.textAlign = 'center';
-    g.fillText(p.text ? `“${p.text.slice(0, 18)}”` : '#' + p.id, x, y + r + 24);
+  // the phrase being played right now
+  const showLive = liveSeg.active && liveBars.length > 0;
+  if ($('live').hidden === showLive) {
+    $('live').hidden = !showLive;
+    if (showLive) { $('liveNote').textContent = 'hearing you…'; $('talk').scrollTop = $('talk').scrollHeight; }
   }
-  g.globalAlpha = 1;
-  const midi = livePitch ? 69 + 12 * Math.log2(livePitch / 440) : null;
-  g.fillStyle = midi == null ? '#555866' : `hsl(${(((midi % 12) + 12) % 12) * 30}, 80%, 60%)`;
-  g.beginPath(); g.arc(c, c, 24 + lvl * 150, 0, 2 * Math.PI); g.fill();
-  if (midi != null) { g.fillStyle = '#111'; g.font = 'bold 34px system-ui'; g.textAlign = 'center'; g.fillText(noteName(midi), c, c + 12); }
+  if (showLive) {
+    const w = $('liveWave');
+    if (liveDrawn > liveBars.length || liveBars.length >= 110) { w.replaceChildren(); liveDrawn = 0; }
+    for (; liveDrawn < liveBars.length; liveDrawn++) w.append(barEl(liveBars[liveDrawn], 40));
+  } else liveDrawn = 0, $('liveWave').replaceChildren();
 
-  for (const card of $('bank').children) card.classList.toggle('playing', lit.some((l) => l.id == card.dataset.id && now >= l.from && now < l.to));
-  if (ctx && $('state').textContent === 'responding' && !isResponding()) setState($('start').disabled ? 'listening' : 'off');
+  const playing = new Set(lit.filter((l) => now >= l.from && now < l.to).map((l) => String(l.id)));
+  for (const d of $('map').querySelectorAll('.dot')) {
+    d.classList.toggle('playing', playing.has(d.dataset.id));
+    d.classList.toggle('yours', lastPhrase != null && d.dataset.id === String(lastPhrase.id));
+  }
+  if (lastItBubble) lastItBubble.classList.toggle('playing', isResponding() && state === 'answering');
+  if (ctx && state === 'answering' && !isResponding()) idle();
 }
 
 buildUI();
 renderBank();
-draw();
+frame();
 window.echolaliator = { bank, S, sayTyped, parseCommand, get clap() { return clap; } }; // for poking at from the console

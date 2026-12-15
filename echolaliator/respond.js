@@ -19,10 +19,11 @@ const durDist = (a, b) => Math.abs(Math.log2(a.duration / b.duration));
 // Pick one of the best few, so the same input doesn't always get the same answer.
 export function pickBest(cands, score, variety = 3) {
   const ranked = cands.map((p) => ({ p, s: score(p) })).sort((a, b) => a.s - b.s);
-  const top = ranked.slice(0, Math.max(1, variety));
+  const top = ranked.slice(0, Math.max(1, Math.min(variety, Math.floor(cands.length / 3)))); // with few to choose from, take the best
   return top[Math.floor(Math.random() * top.length)].p;
 }
-const fmt = (s) => s.toFixed(1) + 's';
+const fmt = (s) => s.toFixed(1) + ' s';
+const feel = (p) => p.tags.join(', ') || 'plain';
 
 export const MODES = {
   duration: {
@@ -31,7 +32,7 @@ export const MODES = {
     aliases: ['length', 'duration', 'same length'],
     pick(q, cands, opt) {
       const p = pickBest(cands, (c) => durDist(q, c), opt.variety);
-      return { phrase: p, why: `you ${fmt(q.duration)} → ${fmt(p.duration)}` };
+      return { phrase: p, why: `Same length: yours was ${fmt(q.duration)}, this one is ${fmt(p.duration)}.` };
     },
   },
   similar: {
@@ -40,7 +41,7 @@ export const MODES = {
     aliases: ['similar', 'same', 'agree', 'like me'],
     pick(q, cands, opt) {
       const p = pickBest(cands, (c) => dist(q.vec, c.vec), opt.variety);
-      return { phrase: p, why: `[${q.tags.join(' ') || 'plain'}] → [${p.tags.join(' ') || 'plain'}]` };
+      return { phrase: p, why: `Similar feel: yours was ${feel(q)}; this one is ${feel(p)}.` };
     },
   },
   opposite: {
@@ -50,7 +51,7 @@ export const MODES = {
     pick(q, cands, opt) {
       const no = { ...q.vec, length: null };
       const p = pickBest(cands, (c) => -dist(no, c.vec) + 0.25 * durDist(q, c), opt.variety);
-      return { phrase: p, why: `[${q.tags.join(' ') || 'plain'}] ↔ [${p.tags.join(' ') || 'plain'}]` };
+      return { phrase: p, why: `Opposite feel: yours was ${feel(q)}; this one is ${feel(p)}.` };
     },
   },
   pitch: {
@@ -67,7 +68,7 @@ export const MODES = {
         return pc + 0.1 * semis + 0.5 * durDist(q, c);
       };
       const p = pickBest(pitched, d, opt.variety);
-      return { phrase: p, why: `you ended on ${noteName(q.endPitch)} → starts on ${noteName(p.startPitch)}` };
+      return { phrase: p, why: `You ended on ${noteName(q.endPitch)}; this one starts on ${noteName(p.startPitch)}.` };
     },
   },
   meaning: {
@@ -81,14 +82,14 @@ export const MODES = {
       if (sharing.length) {
         const p = pickBest(sharing, (c) => durDist(q, c), opt.variety);
         const w = contentWords(p.text).find((x) => said.includes(x));
-        return { phrase: p, why: `you said “${w}” → heard “${w}” before` };
+        return { phrase: p, why: `You said “${w}”, and it has heard “${w}” before.` };
       }
       // 2. words that describe a feel -> the phrase closest to that feel
       const t = textToVec(q.text);
       const target = t ? t.vec : q.vec;
       const p = pickBest(cands, (c) => dist(target, c.textVec ? { ...c.vec, ...c.textVec } : c.vec), opt.variety);
-      const got = p.text ? `“${p.text}”` : `[${p.tags.join(' ') || 'plain'}]`;
-      return { phrase: p, why: t ? `“${t.found.join(', ')}” → ${got}` : `[${q.tags.join(' ') || 'plain'}] → ${got}` };
+      const got = p.text ? `“${p.text}”` : `a ${feel(p)} phrase`;
+      return { phrase: p, why: t ? `It knows the word “${t.found.join('”, “')}” and picked ${got}.` : `No words it knows, so it matched the feel: ${got}.` };
     },
   },
   random: {
@@ -96,7 +97,7 @@ export const MODES = {
     hint: 'Anything at all.',
     aliases: ['random', 'anything', 'surprise'],
     pick(q, cands) {
-      return { phrase: cands[Math.floor(Math.random() * cands.length)], why: 'random' };
+      return { phrase: cands[Math.floor(Math.random() * cands.length)], why: 'Picked at random.' };
     },
   },
   echo: {
@@ -104,7 +105,7 @@ export const MODES = {
     hint: 'Plays back exactly what you just played. Good for checking levels and segmentation.',
     aliases: ['echo', 'parrot', 'repeat', 'copy'],
     self: true,
-    pick(q) { return { phrase: q, why: 'echo' }; },
+    pick(q) { return { phrase: q, why: 'Echo: exactly what you just played.' }; },
   },
 };
 

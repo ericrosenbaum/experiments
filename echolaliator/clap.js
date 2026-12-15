@@ -41,6 +41,6 @@ export function createClap(onStatus) {
   });
   api.embedAudio = async (samples, sr) => call({ audio: await to48k(samples, sr) });
   api.embedText = (texts) => call({ texts });
-  onStatus('loading…');
+  onStatus('starting');
   return api;
 }
