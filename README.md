@@ -13,6 +13,8 @@ deploy workflow.
 | MelodyMorph — web port of the iPad music app | [`melodymorph`](../../tree/melodymorph) | https://ericrosenbaum.github.io/experiments/melodymorph/ |
 | Singing Fingers — web port of the iPad sing-and-draw app | [`singingfingers`](../../tree/singingfingers) | https://ericrosenbaum.github.io/experiments/singingfingers/ |
 | Glowdoodle — minimal web version of the camera light-painting toy | [`glowdoodle`](../../tree/glowdoodle) | https://ericrosenbaum.github.io/experiments/glowdoodle/ |
+| Echolaliator chat — you make a sound, it answers with your own | [`echolaliator`](../../tree/echolaliator) | https://ericrosenbaum.github.io/experiments/echolaliator/chat/ |
+| Echolaliator looper — a beat built from the sounds you make | [`echolaliator`](../../tree/echolaliator) | https://ericrosenbaum.github.io/experiments/echolaliator/looper/ |
 
 Landing page: https://ericrosenbaum.github.io/experiments/
 
