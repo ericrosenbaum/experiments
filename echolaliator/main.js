@@ -549,9 +549,22 @@ async function addFiles(files) {
 
 // ---------- audio setup ----------
 // iOS decides where sound goes (loudspeaker, earpiece, or nowhere when the
-// ring switch is on silent) from the page's audio session. Left on automatic,
-// opening the microphone can leave playback inaudible, so say what we want.
+// ring switch is on silent) from the page's audio session, and with the
+// microphone open it tends to pick the earpiece. Browser video calls do come
+// out of the loudspeaker, so on iOS we copy what they do: echo cancellation
+// on, playback through an <audio> element, session type left on automatic.
+// Each choice can be overridden in the URL to try others on a real phone:
+//   ?ec=0|1  ?out=el|ctx  ?session=auto|par  ?duplex=half
+// duplex=half releases the microphone while it answers, so iOS has no reason
+// to use the earpiece at all (it cannot hear you until it has finished).
 const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const Q = new URLSearchParams(location.search);
+const AUDIO = {
+  ec: (Q.get('ec') ?? (IOS ? '1' : '0')) === '1',
+  el: (Q.get('out') ?? (IOS ? 'el' : 'ctx')) === 'el',
+  session: Q.get('session') === 'par' ? 'play-and-record' : 'auto',
+  half: Q.get('duplex') === 'half',
+};
 let outEl = null;
 function setAudioSession(type) {
   try { if (navigator.audioSession && navigator.audioSession.type !== type) navigator.audioSession.type = type; } catch {}
@@ -561,10 +574,7 @@ function ensureAudio() {
     ctx = new AudioContext({ latencyHint: 'interactive' });
     sr = ctx.sampleRate;
     master = ctx.createGain();
-    if (IOS) {
-      // With the microphone open, iOS sends Web Audio output to the earpiece.
-      // Sound played by an <audio> element goes to the loudspeaker, so send
-      // everything through one.
+    if (AUDIO.el) {
       const out = ctx.createMediaStreamDestination();
       master.connect(out);
       outEl = new Audio();
@@ -580,21 +590,20 @@ function ensureAudio() {
     document.addEventListener('pointerdown', wake, true);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); });
   }
-  if (!started) setAudioSession('playback');
+  if (!micStream && !micBusy) setAudioSession('playback');
   ctx.resume().catch(() => {});
   if (outEl && outEl.paused) {
-    outEl.play().catch(() => { // the element would not play: better the earpiece than nothing
+    outEl.play().catch(() => { // the element would not play: fall back to the direct output
       if (outEl) { outEl = null; master.disconnect(); master.connect(ctx.destination); }
     });
   }
 }
-let micStream = null, micNode = null;
-async function start() {
-  if (started) return stopListening();
-  ensureAudio();
-  setAudioSession('play-and-record');
+let micStream = null, micNode = null, micBusy = false;
+async function openMic() {
+  micBusy = true;
   try {
-    micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    setAudioSession(AUDIO.session);
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: AUDIO.ec, noiseSuppression: false, autoGainControl: false } });
     if (!micNode) {
       await ctx.audioWorklet.addModule('capture-worklet.js');
       micNode = new AudioWorkletNode(ctx, 'capture');
@@ -603,10 +612,28 @@ async function start() {
       micNode.connect(mute).connect(ctx.destination); // keeps the worklet running; silent
       micNode.port.onmessage = (e) => started && onMicChunk(e.data);
     }
-    micStream.source = ctx.createMediaStreamSource(micStream);
-    micStream.source.connect(micNode);
+    stream.source = ctx.createMediaStreamSource(stream);
+    stream.source.connect(micNode);
+    micStream = stream;
     if (ctx.state !== 'running') await ctx.resume().catch(() => {}); // opening the microphone can interrupt it on iOS
-  } catch (err) {
+  } finally { micBusy = false; }
+}
+function closeMic() {
+  if (micStream) { micStream.source.disconnect(); micStream.getTracks().forEach((t) => t.stop()); micStream = null; }
+  liveSeg.reset(); liveBars = []; levelDb = -100;
+  setAudioSession('playback');
+}
+// Half duplex: the microphone is open only while nothing is sounding.
+function syncMic() {
+  if (!AUDIO.half || !started || micBusy) return;
+  if (respondingUntil > 0 && isResponding()) { if (micStream) closeMic(); }
+  else if (!micStream) openMic().catch((err) => { addSys('Could not reopen the microphone: ' + err.message); stopListening(); });
+}
+async function start() {
+  if (started) return stopListening();
+  if (micBusy) return;
+  ensureAudio();
+  try { await openMic(); } catch (err) {
     setAudioSession('playback');
     addSys('Could not open the microphone: ' + err.message);
     return;
@@ -616,7 +643,7 @@ async function start() {
   $('start').classList.remove('primary');
   if (!$('turns').children.length) addSys('Listening. Play or sing a short phrase, then pause.');
   idle();
-  if (!speech) {
+  if (!speech && !AUDIO.half) { // the recogniser holds the microphone too, which would defeat half duplex
     speech = createSpeech({
       onInterim: (t) => { if (t) $('liveNote').textContent = `“${t}”`; },
       onFinal: onStrayFinal,
@@ -627,9 +654,7 @@ async function start() {
 function stopListening() {
   started = false;
   stopAll();
-  liveSeg.reset(); liveBars = []; levelDb = -100;
-  if (micStream) { micStream.source.disconnect(); micStream.getTracks().forEach((t) => t.stop()); micStream = null; }
-  setAudioSession('playback');
+  closeMic();
   $('start').textContent = 'Start listening';
   $('start').classList.add('primary');
   idle();
@@ -784,6 +809,7 @@ function frame() {
   if (lastItBubble) lastItBubble.classList.toggle('playing', isResponding() && state === 'answering');
   drawAnim(now);
   if (ctx && state === 'answering' && !isResponding()) idle();
+  syncMic();
 }
 
 buildUI();
