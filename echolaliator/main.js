@@ -548,19 +548,32 @@ async function addFiles(files) {
 }
 
 // ---------- audio setup ----------
+// iOS decides where sound goes (loudspeaker, earpiece, or nowhere when the
+// ring switch is on silent) from the page's audio session. Left on automatic,
+// opening the microphone can leave playback inaudible, so say what we want.
+function setAudioSession(type) {
+  try { if (navigator.audioSession && navigator.audioSession.type !== type) navigator.audioSession.type = type; } catch {}
+}
 function ensureAudio() {
   if (!ctx) {
     ctx = new AudioContext({ latencyHint: 'interactive' });
     sr = ctx.sampleRate;
     master = ctx.createGain();
     master.connect(ctx.destination);
+    // iOS interrupts the context when the audio session changes (microphone
+    // opening, a call, switching apps); pick it back up on the next touch.
+    const wake = () => { if (ctx.state !== 'running') ctx.resume().catch(() => {}); };
+    document.addEventListener('pointerdown', wake, true);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); });
   }
-  ctx.resume();
+  if (!started) setAudioSession('playback');
+  ctx.resume().catch(() => {});
 }
 let micStream = null, micNode = null;
 async function start() {
   if (started) return stopListening();
   ensureAudio();
+  setAudioSession('play-and-record');
   try {
     micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
     if (!micNode) {
@@ -573,7 +586,9 @@ async function start() {
     }
     micStream.source = ctx.createMediaStreamSource(micStream);
     micStream.source.connect(micNode);
+    if (ctx.state !== 'running') await ctx.resume().catch(() => {}); // opening the microphone can interrupt it on iOS
   } catch (err) {
+    setAudioSession('playback');
     addSys('Could not open the microphone: ' + err.message);
     return;
   }
@@ -595,6 +610,7 @@ function stopListening() {
   stopAll();
   liveSeg.reset(); liveBars = []; levelDb = -100;
   if (micStream) { micStream.source.disconnect(); micStream.getTracks().forEach((t) => t.stop()); micStream = null; }
+  setAudioSession('playback');
   $('start').textContent = 'Start listening';
   $('start').classList.add('primary');
   idle();
