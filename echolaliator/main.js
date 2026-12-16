@@ -551,6 +551,8 @@ async function addFiles(files) {
 // iOS decides where sound goes (loudspeaker, earpiece, or nowhere when the
 // ring switch is on silent) from the page's audio session. Left on automatic,
 // opening the microphone can leave playback inaudible, so say what we want.
+const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+let outEl = null;
 function setAudioSession(type) {
   try { if (navigator.audioSession && navigator.audioSession.type !== type) navigator.audioSession.type = type; } catch {}
 }
@@ -559,15 +561,32 @@ function ensureAudio() {
     ctx = new AudioContext({ latencyHint: 'interactive' });
     sr = ctx.sampleRate;
     master = ctx.createGain();
-    master.connect(ctx.destination);
+    if (IOS) {
+      // With the microphone open, iOS sends Web Audio output to the earpiece.
+      // Sound played by an <audio> element goes to the loudspeaker, so send
+      // everything through one.
+      const out = ctx.createMediaStreamDestination();
+      master.connect(out);
+      outEl = new Audio();
+      outEl.srcObject = out.stream;
+      outEl.playsInline = true;
+    } else master.connect(ctx.destination);
     // iOS interrupts the context when the audio session changes (microphone
     // opening, a call, switching apps); pick it back up on the next touch.
-    const wake = () => { if (ctx.state !== 'running') ctx.resume().catch(() => {}); };
+    const wake = () => {
+      if (ctx.state !== 'running') ctx.resume().catch(() => {});
+      if (outEl && outEl.paused) outEl.play().catch(() => {});
+    };
     document.addEventListener('pointerdown', wake, true);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); });
   }
   if (!started) setAudioSession('playback');
   ctx.resume().catch(() => {});
+  if (outEl && outEl.paused) {
+    outEl.play().catch(() => { // the element would not play: better the earpiece than nothing
+      if (outEl) { outEl = null; master.disconnect(); master.connect(ctx.destination); }
+    });
+  }
 }
 let micStream = null, micNode = null;
 async function start() {
