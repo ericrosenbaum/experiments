@@ -4,6 +4,14 @@ A from-scratch browser prototype of the [Echolaliator](https://www.ericrosenbaum
 it listens, cuts what it hears into phrases, tags each one, and when you pause
 it answers with something you played or said earlier.
 
+There are three versions, each at its own address:
+
+| Address | What it is |
+|---|---|
+| `/` | The first version, everything in one place: answering modes you pick, loops, speech, memory files. |
+| `chat/` | You make a sound, it makes a sound. It picks how to answer from the kind of sound you made, says why, and answers on your beat when it finds one. No loops, no speech recognition. |
+| `looper/` | Headphones on. Every sound goes into a bank, is cut into notes, and is worked into a loop that never stops: drums with accents and ghost notes, bass, chords, a melody. |
+
 No build step: open `index.html` from any static server (the microphone needs
 https or localhost). Speech recognition uses the browser's own recogniser, so
 it needs Chrome, Edge or Safari.
@@ -38,3 +46,32 @@ While it loads, or if it fails, By meaning falls back to the hand-made lexicon.
 "Save memory to a file" (More options) writes one JSON file holding every kept
 phrase as 16-bit audio plus its words. Loading one re-analyses each phrase and
 adds it to what is already there.
+
+## The chat and the looper
+
+Both are built from the pieces in `shared/` plus `analysis.js` and (chat only) `clap.js`.
+
+| File | What is in it |
+|---|---|
+| `shared/audio-io.js` | the audio context, the microphone, and `play()`: a piece of a buffer with an envelope, a pitch shift and bends |
+| `shared/tap-worklet.js` | microphone chunks stamped with their audio-clock time |
+| `shared/segmenter.js` | the level gate that cuts the microphone into phrases |
+| `shared/phrase.js` | a recording plus its measurements, its `cuts` (one per note, tightened to the attack) and its `tune` |
+| `chat/chat.js` | the moves (`MOVES`), the rule that picks one (`choose`), playback, the conversation |
+| `chat/pulse.js` | finding a beat in your onsets (`fitGrid`, `Pulse`) and measuring the round trip (`findLag`) |
+| `looper/pattern.js` | pattern generators: drums, bass, chords, melodies, sung tunes laid on the grid |
+| `looper/looper.js` | casting sounds to parts, the scheduler, changes over time, the bank and the grid |
+
+**Answering on the beat (chat).** Microphone chunks carry audio-clock times, so
+your onsets and its playback are on one timeline. They are offset by the round
+trip (output delay plus input delay). Without headphones it measures that by
+listening for its own answer in the microphone; with headphones, or with echo
+cancellation on (iOS), it can only use the browser's estimate.
+
+**The model (chat).** CLAP loads when the page opens. It is used only for the
+occasional "By ear" answer, and only if it is quick enough on the device.
+
+**Hearing a new sound straight away (looper).** The scheduler reads each step
+about a tenth of a second before it sounds, so a part recast to a new sound
+changes on this pass of the loop. If that part has nothing written in the next
+few steps, one extra hit is dropped in.

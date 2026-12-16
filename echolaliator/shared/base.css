@@ -1,0 +1,42 @@
+/* Shared by the chat and the looper. Each page sets the colour variables. */
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 Inter, system-ui, sans-serif; -webkit-tap-highlight-color: transparent; }
+h1 { margin: 0; font: 600 19px 'Space Grotesk', sans-serif; letter-spacing: -0.01em; white-space: nowrap; }
+h1 span { color: var(--dim); font-weight: 500; }
+h2 { margin: 0; font: 600 20px 'Space Grotesk', sans-serif; }
+h3 { margin: 22px 0 8px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.07em; color: var(--dim); }
+p { margin: 8px 0; }
+a { color: var(--accent); }
+.small { font-size: 13px; color: var(--dim); }
+.spacer { flex: 1; }
+button { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line2); border-radius: 10px; min-height: 44px; padding: 0 14px; cursor: pointer; touch-action: manipulation; }
+button:hover { border-color: var(--dim); }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+button.big { min-height: 56px; padding: 0 36px; font-size: 18px; border-radius: 28px; }
+button.quiet { border-color: transparent; background: none; color: var(--dim); }
+button.danger { color: var(--danger); }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+/* microphone level with a draggable threshold line */
+.meter { position: relative; flex: 1; min-width: 80px; height: 12px; background: var(--well); border-radius: 6px; }
+#level { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--dim); border-radius: 6px; }
+#level.loud { background: var(--live); }
+.meter input { position: absolute; inset: -16px 0; width: 100%; height: 44px; margin: 0; background: transparent; -webkit-appearance: none; appearance: none; cursor: ew-resize; }
+.meter input::-webkit-slider-runnable-track { background: transparent; }
+.meter input::-webkit-slider-thumb { -webkit-appearance: none; width: 5px; height: 28px; background: var(--text); border-radius: 3px; }
+.meter input::-moz-range-thumb { width: 5px; height: 28px; background: var(--text); border: 0; border-radius: 3px; }
+.meter input::-moz-range-track { background: transparent; }
+
+/* settings sheet: slides up on a phone, sits at the side on a wide screen */
+.scrim { position: fixed; inset: 0; background: rgba(10, 12, 16, 0.5); z-index: 9; }
+.sheet { position: fixed; z-index: 10; left: 0; right: 0; bottom: 0; max-height: 86dvh; overflow-y: auto; background: var(--panel); border-radius: 18px 18px 0 0; padding: 18px 20px calc(28px + env(safe-area-inset-bottom)); box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.3); }
+.sheet-head { display: flex; align-items: center; justify-content: space-between; }
+@media (min-width: 760px) { .sheet { left: auto; top: 0; width: 420px; max-height: none; border-radius: 0; } }
+.field { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; align-items: center; margin: 14px 0; }
+.field input[type=range] { grid-column: 1 / -1; width: 100%; height: 32px; margin: 0; accent-color: var(--accent); }
+.field output { color: var(--dim); font-variant-numeric: tabular-nums; }
+.check { display: flex; gap: 10px; align-items: flex-start; margin: 14px 0; }
+.check input { width: 20px; height: 20px; margin: 1px 0 0; flex-shrink: 0; accent-color: var(--accent); }
+.check span { display: block; }
