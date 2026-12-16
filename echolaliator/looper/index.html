@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Echolaliator looper</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/base.css">
+<link rel="stylesheet" href="looper.css">
+</head>
+<body>
+<header class="top">
+  <h1>Echolaliator <span>looper</span></h1>
+  <span class="spacer"></span>
+  <a href="../chat/">Chat</a>
+  <a href="../">First version</a>
+</header>
+
+<main>
+  <section id="hero" class="hero">
+    <h2>Put on headphones. Make a sound.</h2>
+    <p>Every sound you make is kept, cut into notes, and worked into a beat that starts on your first sound and never stops. Keep adding sounds while it plays: each new one is given a part and you hear it within a beat. Sing a note and it will find a key, build chords and a bass line from it; sing a tune and it may hand that tune to another sound.</p>
+    <button id="heroStart" class="primary big">Start listening</button>
+    <p id="heroWait" class="waiting" hidden>Listening. Clap, tap, sing or say something.</p>
+    <p class="small">It will ask to use your microphone. Sounds stay in this tab. Without headphones it would record its own beat.</p>
+  </section>
+
+  <section class="strip" aria-label="Microphone and transport">
+    <button id="mic" class="mic" aria-pressed="false"><i></i><span id="micLabel">Mic is off</span></button>
+    <div class="meter" title="Drag the line: sound louder than it is kept">
+      <div id="level"></div>
+      <input id="threshold" type="range" min="-70" max="-10" step="1" aria-label="Listening threshold: sound louder than this is kept">
+    </div>
+    <button id="play" disabled>Play</button>
+  </section>
+
+  <section aria-label="Sounds">
+    <div class="bankrow">
+      <p id="bankEmpty" class="small">Your sounds will line up here.</p>
+      <div id="bank" class="bank"></div>
+    </div>
+    <div id="picked" class="picked" hidden>
+      <p id="pickedInfo" class="small"></p>
+      <div class="pickrow">
+        <button id="pickedPlay">Hear it</button>
+        <span class="lab">Use it as</span>
+        <div id="roles" class="seg"></div>
+        <button id="pickedDelete" class="danger">Throw away</button>
+      </div>
+    </div>
+  </section>
+
+  <section aria-label="The loop">
+    <canvas id="grid" role="img" aria-label="The loop: six rows of sixteenth-note steps. Tap a row's name to switch it off, a step to add or remove a hit, the dice to re-roll the row."></canvas>
+    <ul id="news" class="news" aria-live="polite"></ul>
+    <p id="key" class="small"></p>
+  </section>
+
+  <section class="controls" aria-label="Controls">
+    <div class="choice">
+      <span class="lab">Tempo</span>
+      <div class="tempo">
+        <button id="slower" aria-label="Slower">−</button>
+        <input id="tempo" type="range" min="50" max="180" step="1" aria-label="Tempo in beats per minute">
+        <button id="faster" aria-label="Faster">+</button>
+        <output id="tempoOut"></output>
+      </div>
+    </div>
+    <div class="choice">
+      <span class="lab">Right now</span>
+      <div class="acts">
+        <button id="change">Change something</button>
+        <button id="fill">Fill</button>
+        <button id="newBeat">New beat</button>
+      </div>
+    </div>
+    <div id="choices"></div>
+    <div class="choice">
+      <span class="lab">What it may do</span>
+      <div id="switches" class="acts"></div>
+    </div>
+    <p class="small">On the grid: tap a row's name to switch it off, tap a step to add or remove a hit, tap the dice to give that row a new sound and pattern. Yellow outlines are one-off hits, yellow dots are pitch bends.</p>
+    <button id="clear" class="danger">Throw everything away</button>
+  </section>
+</main>
+
+<script type="module" src="looper.js"></script>
+</body>
+</html>

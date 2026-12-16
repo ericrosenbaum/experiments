@@ -283,7 +283,7 @@ export function analyze(x, sr) {
     duration, loudDb, onsets, centroid, flatness, voiced,
     medPitch, startPitch, endPitch, pitchRange, key,
     bpm: pulse.bpm, period: pulse.period, regularity: pulse.regularity,
-    vec, tags: describe(vec), bars, slices,
+    vec, tags: describe(vec), bars, slices, track,
   };
 }
 
