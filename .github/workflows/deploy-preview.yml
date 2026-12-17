@@ -1,0 +1,20 @@
+name: Deploy preview
+
+# Publishes this working branch's echolaliator/ to
+# https://ericrosenbaum.github.io/experiments/echolaliator-preview/
+# so the speakerphone can be tried before it goes to the echolaliator branch.
+# Delete this file (and gh-pages/echolaliator-preview/) once it has.
+
+on:
+  push:
+    branches: ['claude/wizardly-ritchie-vqpjpp']
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    permissions:
+      contents: write
+    uses: ericrosenbaum/experiments/.github/workflows/publish-experiment.yml@main
+    with:
+      name: echolaliator-preview
+      dist: echolaliator
