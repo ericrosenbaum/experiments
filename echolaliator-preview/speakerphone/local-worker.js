@@ -24,7 +24,7 @@ onmessage = async ({ data }) => {
   }
   try {
     const inputs = tokenizer.apply_chat_template(data.messages, { tools: data.tools, tokenize: true, add_generation_prompt: true, return_dict: true });
-    const out = await model.generate({ ...inputs, max_new_tokens: 64, do_sample: false });
+    const out = await model.generate({ ...inputs, max_new_tokens: 96, do_sample: false });
     postMessage({ id: data.id, text: tokenizer.decode(out.slice(0, [inputs.input_ids.dims[1], null]), { skip_special_tokens: false }) });
   } catch (e) { postMessage({ id: data.id, error: String((e && e.message) || e) }); }
 };
