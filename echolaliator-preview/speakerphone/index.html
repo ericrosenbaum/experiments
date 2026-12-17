@@ -54,10 +54,11 @@
     <div class="sheet-head"><h2 id="sheetTitle">Settings</h2><button id="closeSheet">Close</button></div>
 
     <h3>Understanding you</h3>
-    <label class="text"><span>Anthropic API key</span>
+    <label class="text"><span>What turns your words into a way of answering</span><select id="model"></select></label>
+    <p class="small">On-device model: <span id="localStatus">not loaded yet</span>. The on-device models are small. They can pick from a dozen simple moves (which sounds, effects, pitch, speed, chop, chord, melody, beat) and are often wrong. A Claude model can combine every building block freely, but your words go to Anthropic. With no model, or while one loads, it knows these words: <span id="keywords"></span>.</p>
+    <label class="text"><span>Anthropic API key, for the Claude models</span>
       <input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…"></label>
-    <p class="small">A Claude model turns what you say into a new way of answering. The key is kept in this browser only and is sent only to Anthropic, along with the words you said. Your recordings never leave this tab. Without a key it understands a few plain words: <span id="keywords"></span>.</p>
-    <label class="text"><span>Model</span><select id="model"></select></label>
+    <p class="small">Kept in this browser only and sent only to Anthropic, along with the words you said. Your recordings never leave this tab.</p>
     <p class="small">Speech recognition: <span id="earsStatus">not started</span>.</p>
     <form id="typeForm" class="text"><span>Or type an instruction</span>
       <div class="row"><input id="typed" type="text" autocomplete="off" placeholder="play it backwards, an octave down"><button>Send</button></div></form>

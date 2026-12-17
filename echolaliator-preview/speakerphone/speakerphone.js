@@ -21,6 +21,8 @@ import { makePhrase, pitchColor } from '../shared/phrase.js';
 import { run, outline, START_PATCH, DEFAULT_SECONDS } from './patch.js';
 import { resample } from './dsp.js';
 import { createBrain, byKeyword, MODELS, KEYWORDS } from './brain.js';
+import { createLocal, LOCAL_MODELS } from './local.js';
+import { applyCalls, compile, summarize, START } from './tools.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => {
@@ -31,7 +33,8 @@ const el = (tag, cls, text) => {
 };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const DEFAULTS = { pause: 0.7, key: '', model: MODELS[0].id };
+// brain: 'lfm' | 'gemma' (on this device, see local.js), a Claude model id (needs a key), or 'words'
+const DEFAULTS = { pause: 0.7, key: '', brain: 'lfm' };
 const STORE = 'echolaliator-speakerphone-v1';
 const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem(STORE) || '{}'));
 const save = () => localStorage.setItem(STORE, JSON.stringify(S));
@@ -40,6 +43,7 @@ const MAX_BANK = 80;
 // ---------- state ----------
 const bank = [];
 let patch = START_PATCH, summary = 'Your newest sound, as it was';
+let settings = START; // what the on-device model edits; null after a patch it did not make
 const history = []; // earlier patches, for "go back"
 const recent = []; // what was said and what came of it, for the model
 let seg = null, started = false, state = 'off', epoch = 0; // epoch changes on Stop, so late results are dropped
@@ -50,6 +54,8 @@ let liveBars = [], livePeak = 0, liveChunks = 0, anim = null;
 
 const io = createAudioIO({ onChunk });
 const brain = createBrain();
+const local = createLocal((status) => { $('localStatus').textContent = status; });
+const isLocal = () => S.brain in LOCAL_MODELS;
 
 const STATES = { off: 'Off', listening: 'Listening', hearing: 'Hearing you', thinking: 'Thinking', answering: 'Answering' };
 function setState(s) {
@@ -182,26 +188,41 @@ function silentPhrase() { // something to try a patch on before anything has bee
 
 // Work out whether the words change how it answers, and if so, change it.
 async function instruct(words, my) {
-  const stateNow = { patch, summary, recent: recent.slice(-6), previous_patches: history.slice(-3), bank: bankFacts() };
+  const stateNow = { patch, summary, recent: recent.slice(-6), previous_patches: history.slice(-3).map((h) => ({ patch: h.patch, summary: h.summary })), bank: bankFacts() };
+  const t = performance.now();
   let result;
-  if (S.key) {
-    const t = performance.now();
+  if (isLocal() && local.ready) result = await askLocal(words);
+  else if (!isLocal() && S.brain !== 'words' && S.key) {
     asking = new AbortController();
-    result = await brain.decide({ key: S.key, model: S.model, heard: words, state: stateNow, check, signal: asking.signal });
+    result = await brain.decide({ key: S.key, model: S.brain, heard: words, state: stateNow, check, signal: asking.signal });
     asking = null;
-    result.ms = performance.now() - t;
   } else result = byKeyword(words, stateNow);
+  result.ms = result.viaModel ? performance.now() - t : 0;
   if (my !== epoch) return;
   if (result.error) addSys(result.error);
-  if (result.patch) {
-    history.push({ patch, summary });
+  if (result.undo) {
+    const back = history.pop();
+    if (back) { ({ patch, summary, settings } = back); recent.push({ heard: words, did: 'went back to: ' + summary }); addChange(result.ms); showNow(); }
+  } else if (result.patch) {
+    history.push({ patch, summary, settings });
     if (history.length > 12) history.shift();
-    patch = result.patch; summary = result.summary;
+    patch = result.patch; summary = result.summary; settings = result.settings || null;
     recent.push({ heard: words, did: summary });
     addChange(result.ms);
     showNow();
   } else recent.push({ heard: words, did: 'kept the patch' });
   if (recent.length > 12) recent.shift();
+}
+
+// The on-device model calls simple functions (tools.js); they edit the
+// settings, and the settings become the patch.
+async function askLocal(words) {
+  const r = await local.decide(words);
+  if (r.error) return { error: 'The on-device model failed: ' + r.error };
+  const done = applyCalls(settings || START, r.calls, words);
+  if (!done) return { ...byKeyword(words, { patch }), viaModel: true }; // it called nothing: a plain word may still do
+  if (done.undo) return { undo: true, viaModel: true };
+  return { patch: compile(done.settings), summary: summarize(done.settings), settings: done.settings, viaModel: true };
 }
 
 // ---------- answering ----------
@@ -310,7 +331,8 @@ async function start() {
   $('mic').classList.add('on');
   $('mic').setAttribute('aria-pressed', 'true');
   $('micLabel').textContent = 'Stop';
-  if (!bank.length && !$('turns').children.length) addSys(S.key ? 'Listening. Make a sound, or tell it what to do.' : `Listening. No API key yet (Settings), so it only knows these words: ${KEYWORDS}.`);
+  if (isLocal()) local.load(S.brain);
+  if (!bank.length && !$('turns').children.length) addSys('Listening. Make a sound, or tell it what to do.');
   resume();
 }
 function stop() {
@@ -366,7 +388,7 @@ async function importBank(file) {
     } catch {}
   }
   while (bank.length > MAX_BANK) bank.shift();
-  if (data.patch) { try { check(data.patch); patch = data.patch; summary = data.summary || 'A loaded patch'; } catch {} }
+  if (data.patch) { try { check(data.patch); patch = data.patch; summary = data.summary || 'A loaded patch'; settings = null; } catch {} }
   showNow(); showBank();
   addSys(`Loaded ${n} recording${n === 1 ? '' : 's'}.`);
 }
@@ -375,8 +397,8 @@ async function importBank(file) {
 function buildUI() {
   $('mic').onclick = () => (started ? stop() : start());
   $('introStart').onclick = start;
-  $('introKey').textContent = S.key ? '' : 'To understand more than a few plain words it needs an Anthropic API key: add one in Settings.';
-  $('introKey').hidden = !!S.key;
+  $('introKey').textContent = isLocal() ? `To understand you it downloads a small language model the first time (${LOCAL_MODELS[S.brain].name.match(/about \d+ MB/)[0]}), which then runs on this device. Until it is ready, and whenever it is unsure, a few plain words still work. Other choices are in Settings.` : '';
+  $('introKey').hidden = !isLocal();
   $('keywords').textContent = KEYWORDS;
   const sheet = (open) => { $('sheet').hidden = !open; (open ? $('closeSheet') : $('menu')).focus(); };
   $('menu').onclick = () => { $('intro').hidden = true; sheet($('sheet').hidden); };
@@ -386,9 +408,15 @@ function buildUI() {
 
   $('key').value = S.key;
   $('key').onchange = (e) => { S.key = e.target.value.trim(); save(); };
-  for (const m of MODELS) $('model').append(Object.assign(el('option', '', m.name), { value: m.id }));
-  $('model').value = MODELS.some((m) => m.id === S.model) ? S.model : MODELS[0].id;
-  $('model').onchange = (e) => { S.model = e.target.value; save(); };
+  for (const [id, m] of Object.entries(LOCAL_MODELS)) $('model').append(Object.assign(el('option', '', m.name), { value: id }));
+  for (const m of MODELS) $('model').append(Object.assign(el('option', '', m.name + ', needs a key'), { value: m.id }));
+  $('model').append(Object.assign(el('option', '', 'Nothing: a few plain words only'), { value: 'words' }));
+  if (![...$('model').options].some((o) => o.value === S.brain)) S.brain = DEFAULTS.brain;
+  $('model').value = S.brain;
+  $('model').onchange = (e) => {
+    S.brain = e.target.value; save();
+    if (isLocal()) { if (started) local.load(S.brain); } else { local.drop(); $('localStatus').textContent = 'not in use'; }
+  };
   $('typeForm').onsubmit = async (e) => {
     e.preventDefault();
     const words = $('typed').value.trim();
@@ -412,7 +440,7 @@ function buildUI() {
   $('clear').onclick = () => {
     if (!confirm('Forget every sound it has kept, and go back to plain copying?')) return;
     io.stopAll(); bank.length = 0; history.length = 0; recent.length = 0;
-    patch = START_PATCH; summary = 'Your newest sound, as it was';
+    patch = START_PATCH; summary = 'Your newest sound, as it was'; settings = START;
     $('turns').replaceChildren();
     showNow(); showBank(); sheet(false);
   };

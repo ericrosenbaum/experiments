@@ -5,7 +5,7 @@
 import { DOCS, MAX_SECONDS, DEFAULT_SECONDS } from './patch.js';
 
 export const MODELS = [
-  { id: 'claude-opus-5-5', name: 'Claude Opus 5.5 (most inventive)' },
+  { id: 'claude-opus-5-5', name: 'Claude Opus 5.5 (understands the most)' },
   { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5' },
   { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5 (quickest)' },
 ];
@@ -111,11 +111,11 @@ export function createBrain() {
       }
       if (res.stop_reason === 'refusal') return { error: 'The model declined that one. Carrying on as before.' };
       const call = res.content.find((b) => b.type === 'tool_use');
-      if (!call || call.name !== 'set_patch') return { keep: true };
+      if (!call || call.name !== 'set_patch') return { keep: true, viaModel: true };
       const { patch, summary } = call.input || {};
       try {
         check(patch);
-        return { patch, summary: String(summary || 'A new patch').slice(0, 120) };
+        return { patch, summary: String(summary || 'A new patch').slice(0, 120), viaModel: true };
       } catch (err) {
         if (attempt) return { error: 'The model wrote a patch that does not run: ' + err.message };
         messages.push({ role: 'assistant', content: res.content },
