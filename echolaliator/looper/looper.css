@@ -46,7 +46,7 @@ main { max-width: 760px; margin: 0 auto; padding: 12px 12px calc(40px + env(safe
 .seg button { border-radius: 0; margin-left: -1px; padding: 0 12px; min-height: 40px; font-size: 14px; }
 .seg button:first-child { border-radius: 10px 0 0 10px; margin-left: 0; }
 .seg button:last-child { border-radius: 0 10px 10px 0; }
-.seg button.on, .switch.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; position: relative; }
+.seg button.on, .switch.on, #events button.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; position: relative; }
 .acts { display: flex; flex-wrap: wrap; gap: 8px; }
 .acts button { min-height: 40px; font-size: 14px; }
 .switch::before { content: "○ "; }
