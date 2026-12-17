@@ -51,8 +51,8 @@ const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem(STORE) || 
 const save = () => localStorage.setItem(STORE, JSON.stringify(S));
 const SWING = [0, 0.16, 0.33]; // how late the off sixteenths are, in steps
 const EVOLVE_BARS = [0, 8, 2, 1]; // bars between changes
-const EVENT_REST = [0, 8, 4]; // bars with no event after one ends
-const EVENT_ODDS = [0, 0.2, 0.45]; // after that, the chance of one starting on each bar
+const EVENT_REST = [0, 4, 2]; // bars with no event after one ends
+const EVENT_ODDS = [0, 0.35, 0.7]; // after that, the chance of one starting on each bar
 const FILL_LOOPS = [0, 4, 2];
 const GAP_LOOPS = [0, 8, 4, 2];
 
@@ -90,10 +90,12 @@ const the = (t, verb = true) => `the ${t.name.toLowerCase()}${verb ? (t.id === '
 // Ranked best first for a role. Kick wants the darkest attack, hat the
 // brightest, snare the noisiest; bass, chords and melody want a clear pitch.
 function ranked(role, cuts) {
+  // a drum should start with an attack and not be one of the faint pieces of its recording
+  const weak = (c) => (c.hit === false ? 1 : 0) + (c.peak < 0.25 * (c.phrase.peak || c.peak) ? 1 : 0);
   const score = {
-    kick: (c) => c.centroid,
-    hat: (c) => -c.centroid,
-    snare: (c) => -c.flat,
+    kick: (c) => c.centroid + 4000 * weak(c),
+    hat: (c) => -c.centroid + 4000 * weak(c),
+    snare: (c) => -c.flat + weak(c),
     bass: (c) => (c.pitch != null ? c.pitch : 200 + c.centroid / 100),
     chord: (c) => -c.held.dur, // only ever given held notes; longest first
     lead: (c) => (c.pitch != null ? -Math.min(c.dur, 0.5) : 2),
@@ -129,6 +131,11 @@ function voice(t, main, top = []) {
 function tuneDrums() {
   const k = T.kick.sounds[0], s = T.snare.sounds[0], h = T.hat.sounds[0];
   T.kick.shift = k && (k === s || k === h || k.phrase === (s && s.phrase)) ? -12 : 0;
+  if (k) { // a kick has to be low: a high note comes down by octaves, a bright noise by as much as brings it under about 900 Hz
+    const byPitch = k.pitch != null && k.pitch > 48 ? -12 * Math.ceil((k.pitch - 48) / 12) : 0;
+    const byTone = -12 * Math.log2(Math.max(1, k.centroid / 900));
+    T.kick.shift = Math.max(-24, Math.round(Math.min(T.kick.shift, byPitch, byTone)));
+  }
   T.hat.shift = h && (h === s || h === k || h.phrase === (s && s.phrase)) ? 12 : 0;
 }
 function setKey(cut) {
@@ -247,7 +254,11 @@ function change() {
 // whose written pattern is silent meanwhile (`off`). Notes an event adds go
 // into a track's `once`, which always sounds. An event ends when it has no
 // acts left.
-let ev = null, loopCount = 0, idle = 0, lastEvent = '';
+let ev = null, loopCount = 0, idle = 0, lastEvent = '', lastChange = 0;
+// Parts change only as a loop starts, never in the middle of one: anything
+// that recasts or rewrites a part while it plays waits here for the next loop.
+const queue = [];
+const later = (fn) => { if (playing) queue.push(fn); else fn(); };
 const history = []; // loops as they were, for the bridge to go back to
 const ALL = () => new Set(TRACKS.map((t) => t.id));
 const nextLoop = () => Math.ceil(nextStep / steps) * steps; // the next step a loop starts on (maybe this one)
@@ -258,7 +269,7 @@ const mix = (a) => a.map((x) => [Math.random(), x]).sort((x, y) => x[0] - y[0]).
 function begin(e) {
   cancel();
   ev = { off: new Set(), acts: [], cutAt: 0, ...e };
-  if (e.name !== 'fill') lastEvent = e.name;
+  if (!e.minor) lastEvent = e.name;
 }
 function at(step, run) {
   ev.acts.push({ at: step, run });
@@ -268,7 +279,7 @@ function runActs() {
   while (ev && ev.acts.length && ev.acts[0].at <= nextStep) {
     const e = ev;
     e.acts.shift().run(e);
-    if (ev === e && !e.acts.length) { ev = null; if (e.name !== 'fill') idle = 0; }
+    if (ev === e && !e.acts.length) { ev = null; if (!e.minor) idle = 0; }
   }
 }
 // Stop an event part-way: take back the notes it added and anything it swapped.
@@ -398,7 +409,7 @@ function bigFill(asked) {
   const a = live(T.snare) && chance(0.7) ? T.snare : any(act), others = act.filter((t) => t !== a);
   const pair = others.length ? [a, any(others)] : [a], from = end - len;
   const parts = G.genFill(len, pair.map((t) => t.id), harmony, steps, scale().length);
-  begin({ name: 'fill', cutAt: from });
+  begin({ name: 'fill', cutAt: from, minor: true });
   for (const t of pair) for (const [i, cell] of parts[t.id]) t.once.set(from + i, { ...cell, ev: true });
   at(from, (e) => { e.off = ALL(); });
   at(end, () => {});
@@ -409,14 +420,26 @@ function bigFill(asked) {
 function solo() {
   if (!live(T.lead)) return 'A solo break needs the melody switched on, with a sound to play.';
   const loops = steps === 16 ? any([2, 4, 4]) : 2, total = loops * steps, B = nextLoop();
-  const drums = [T.hat, T.kick, T.snare].filter(live), over = drums.length && chance(0.55) ? any(drums) : null;
+  // most of the band stays, each part pared down to its bones; now and then the melody is alone
+  const band = TRACKS.filter((t) => t !== T.lead && live(t));
+  const over = chance(0.12) ? [] : band.filter((t) => chance(0.75));
+  if (!over.length && band.length && chance(0.8)) over.push(any(band));
+  const thin = Object.fromEntries(over.map((t) => [t.id, t.cells.map((c, s) => {
+    const b = s % 16;
+    if (!c) return null;
+    if (t.id === 'kick') return b === 0 || ((b === 8 || b === 10) && chance(0.5)) ? { ...c, v: c.v * 0.85 } : null;
+    if (t.id === 'snare') return b === 12 || (b === 4 && chance(0.5)) ? { ...c, v: c.v * 0.7 } : null;
+    if (t.id === 'hat') return b % 4 === (t.cells[2] && !t.cells[0] ? 2 : 0) ? { ...c, v: Math.min(c.v, 0.5) } : null;
+    if (t.id === 'bass') return b % 8 === 0 ? { ...c, v: c.v * 0.85, len: 3 } : null;
+    return b === t.cells.slice(s - b, s - b + 16).findIndex(Boolean) ? { ...c, v: c.v * 0.7, len: 6 } : null; // chords: the first of each bar, held
+  })]));
   begin({ name: 'solo' });
   for (const [o, cell] of G.genSolo(total, harmony, steps, scale().length, S.bends)) T.lead.once.set(B + o, { ...cell, ev: true });
   at(B, (e) => {
     e.off = ALL();
-    if (over) e.off.delete(over.id);
+    e.thin = thin;
     T.lead.flash = performance.now();
-    say(`Solo break: the melody improvises for ${loops} loops, ${over ? `over ${the(over, false)}` : 'alone'}.`);
+    say(`Solo break: the melody improvises for ${loops} loops, ${over.length ? `over a pared-down ${over.map((t) => t.name.toLowerCase()).join(', ')}` : 'alone'}.`);
   });
   at(B + total, () => say('The band is back.'));
 }
@@ -431,7 +454,7 @@ function stopTime(asked) {
   let from = Math.floor(nextStep / steps) * steps + steps - span;
   while (from <= nextStep) from += steps;
   const gaps = Array.from({ length: loops }, (_, i) => ({ from: from + i * steps, to: from + i * steps + span }));
-  begin({ name: 'stoptime', cutAt: from, gap: gaps[0] });
+  begin({ name: 'stoptime', cutAt: from, gap: gaps[0], minor: !asked }); // the regular gaps do not count as the event of the moment
   gaps.forEach((gap, i) => {
     if (kind !== 'beat') for (const t of act) {
       const root = G.rootAt(harmony, gap.from % steps);
@@ -459,10 +482,12 @@ const EVENTS = [
 // As each loop starts: maybe begin an event, or the regular fill.
 function onLoop() {
   loopCount++;
+  const bars = steps / 16, every = EVOLVE_BARS[S.evolve];
+  for (const fn of queue.splice(0)) fn(); // whatever was asked for during the last loop
+  if (every && !ev && loopCount > 2 && loopCount * bars - lastChange >= every) { lastChange = loopCount * bars; change(); }
   if (ev) return;
   remember();
   idle++;
-  const bars = steps / 16;
   if (GAP_LOOPS[S.gaps] && loopCount % GAP_LOOPS[S.gaps] === 0) { stopTime(false); return; }
   if (S.events && idle * bars > EVENT_REST[S.events] && chance(Math.min(0.9, EVENT_ODDS[S.events] * bars))) {
     const open = mix(EVENTS.filter((e) => e.w && e.id !== lastEvent));
@@ -470,7 +495,7 @@ function onLoop() {
     const first = open.findIndex((e) => (r -= e.w) < 0);
     for (const e of [open[first], ...open]) { e.run(false); if (ev) return; } // one that cannot happen now says so and the next is tried
   }
-  if (FILL_LOOPS[S.fills] && loopCount % FILL_LOOPS[S.fills] === 0) bigFill(false);
+  if (FILL_LOOPS[S.fills] && loopCount % FILL_LOOPS[S.fills] === FILL_LOOPS[S.fills] - 1) bigFill(false); // not the loops the gaps fall on
 }
 
 // ---------- the scheduler ----------
@@ -478,7 +503,7 @@ function play() {
   if (!bank.length) return;
   io.ensure();
   playing = true;
-  nextStep = 0; barCount = 0; loopCount = 0; idle = 0; played.length = 0;
+  nextStep = 0; barCount = 0; loopCount = 0; idle = 0; lastChange = 0; played.length = 0;
   nextTime = io.ctx.currentTime + 0.08;
   timer = setInterval(pump, 25);
   pump();
@@ -488,6 +513,7 @@ function stop() {
   cancel();
   hearing = null;
   playing = false;
+  for (const fn of queue.splice(0)) fn();
   clearInterval(timer);
   io.stopAll();
   for (const t of TRACKS) t.once.clear();
@@ -502,7 +528,7 @@ function pump() {
     if (s % 16 === 0) onBar();
     const when = nextTime + (s % 2 ? SWING[S.swing] * stepDur() : 0);
     for (const t of TRACKS) {
-      const cell = t.once.get(nextStep) || (ev && ev.off.has(t.id) ? null : t.cells[s]);
+      const cell = t.once.get(nextStep) || (ev && ev.thin && ev.thin[t.id] ? ev.thin[t.id][s] : ev && ev.off.has(t.id) ? null : t.cells[s]);
       t.once.delete(nextStep);
       if (cell && live(t)) sound(t, cell, when, nextStep);
     }
@@ -512,11 +538,7 @@ function pump() {
     nextTime += stepDur();
   }
 }
-function onBar() {
-  barCount++;
-  const every = EVOLVE_BARS[S.evolve];
-  if (every && barCount > 2 && barCount % every === 0 && !(ev && ev.name !== 'fill')) change();
-}
+function onBar() { barCount++; }
 
 // The key note, in the octave nearest to a given pitch.
 const keyMidi = (near) => (keyPc == null ? near : near + ((((keyPc - near) % 12) + 18) % 12) - 6);
@@ -531,7 +553,7 @@ function sound(t, cell, when, n) {
   if (t.drum) {
     const c = cell.cut || (cell.v < 0.5 && t.sounds.length > 1 ? t.sounds[1 + ((n % steps) % (t.sounds.length - 1))] : t.sounds[0]), rate = 2 ** (t.shift / 12); // quiet hits use the other pieces
     const max = t.id === 'hat' ? 0.09 : t.id === 'kick' ? 0.3 : 0.22;
-    io.play({ buffer: c.phrase.buffer, when, offset: c.t, dur: Math.min(c.dur / rate, max, room), gain: c.gain * cell.v ** 1.6 * (t.id === 'hat' ? 0.5 : 0.9), rate, decay: true });
+    io.play({ buffer: c.phrase.buffer, when, offset: c.t, dur: Math.min(c.dur / rate, max, room), gain: (c.punch || c.gain) * cell.v ** 1.6 * (t.id === 'hat' ? 0.5 : 1), rate, decay: true });
     return;
   }
   const degs = t.id === 'chord' ? cell.degs : [cell.deg];
@@ -584,7 +606,8 @@ function onPhrase(samples) {
   const p = makePhrase(samples, io.sr, io.ctx, { fine: true });
   bank.push(p);
   if (bank.length > 24) remove(bank.find((x) => x !== p && !TRACKS.some((t) => t.sounds.some((c) => c.phrase === x))) || bank[0], true);
-  integrate(p);
+  if (bank.length === 1) integrate(p);
+  else later(() => { if (bank.includes(p)) { integrate(p); renderBank(); } });
   renderBank();
   $('hero').hidden = true;
 }
@@ -649,7 +672,7 @@ function renderBank() {
     const on = t.sounds.some((c) => c.phrase === p), b = el('button', on ? 'on' : '', t.name);
     b.setAttribute('aria-pressed', on);
     if (t.id === 'chord' && !p.cuts.some(chordable)) { b.disabled = true; b.title = 'Chords need a steady held note'; }
-    b.onclick = () => { cast(t, p.cuts); soon(t); say(`You made sound ${p.id} the ${t.name.toLowerCase()}.`); renderBank(); };
+    b.onclick = () => later(() => { if (!bank.includes(p)) return; cast(t, p.cuts); soon(t); say(`You made sound ${p.id} the ${t.name.toLowerCase()}.`); renderBank(); });
     return b;
   }));
 }
@@ -699,7 +722,7 @@ function draw() {
   if (playing) { const t = io.ctx.currentTime; for (const p of played) if (p.t <= t) { col = p.n % steps; abs = p.n; } }
   g.textBaseline = 'middle';
   for (const { t, y, h } of rows) {
-    const off = !enabled(t) || t.mute, resting = !!ev && ev.off.has(t.id);
+    const thin = ev && ev.thin && ev.thin[t.id], off = !enabled(t) || t.mute, resting = !!ev && ev.off.has(t.id) && !thin;
     g.globalAlpha = off ? 0.35 : 1;
     for (let s = 0; s < steps; s++) {
       g.fillStyle = s === col ? '#3A4254' : s % 8 < 4 ? '#1C212B' : '#232936';
@@ -715,7 +738,7 @@ function draw() {
     if (off) g.fillText('off', t.sounds.length * 13 + 2, y + h / 2 + 7);
     else if (!t.sounds.length && bank.length) { g.fillText('hold a', 0, y + h / 2 + 8); g.fillText('note', 0, y + h / 2 + 20); }
         // cells
-    const all = t.cells.map((c, s) => [s, c]).filter((x) => x[1]);
+    const all = (thin || t.cells).map((c, s) => [s, c]).filter((x) => x[1]);
     for (const [n, c] of t.once) if (n >= abs && n - (abs - col) < steps && n - (abs - col) >= 0) all.push([n % steps, c, true]);
     let lo = 0, hi = 4;
     if (!t.drum) for (const [, c] of all) for (const d of c.degs || [c.deg]) { lo = Math.min(lo, d); hi = Math.max(hi, d); }
@@ -762,9 +785,12 @@ grid.addEventListener('click', (e) => {
   if (x < LABEL) {
     if (t.drum) t.mute = !t.mute; else { S[t.id] = !S[t.id]; save(); renderControls(); }
   } else if (x > layout.w - DICE) {
-    cast(t, pool(), true); write(t); soon(t);
-    say(t.sounds.length ? `You re-rolled the ${t.name.toLowerCase()}: now ${num(t.sounds[0].phrase)}, with a new pattern.` : NO_CHORD);
-    renderBank();
+    later(() => {
+      if (!bank.length) return;
+      cast(t, pool(), true); write(t); soon(t);
+      say(t.sounds.length ? `You re-rolled the ${t.name.toLowerCase()}: now ${num(t.sounds[0].phrase)}, with a new pattern.` : NO_CHORD);
+      renderBank();
+    });
   } else {
     const s = Math.max(0, Math.min(steps - 1, Math.floor((x - layout.x0) / layout.cw)));
     // on the pitched rows a note covers several steps: tapping anywhere on it removes it
@@ -836,8 +862,8 @@ function buildUI() {
   $('slower').onclick = () => { tempoTouched = true; setTempo(S.bpm - 4); };
   $('faster').onclick = () => { tempoTouched = true; setTempo(S.bpm + 4); };
   setTempo(S.bpm);
-  $('newBeat').onclick = newBeat;
-  $('change').onclick = change;
+  $('newBeat').onclick = () => later(newBeat);
+  $('change').onclick = () => later(change);
   $('events').replaceChildren(...EVENTS.map((e) => {
     const b = el('button', '', e.label);
     b.dataset.id = e.id;

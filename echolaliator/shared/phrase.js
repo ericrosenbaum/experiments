@@ -103,7 +103,7 @@ export function makePhrase(samples, sr, ctx, { fine = false } = {}) {
       let e = 0, c = 0, fl = 0;
       for (let f = f0; f < f1; f++) { e += F.energy[f]; c += F.cents[f] * F.energy[f]; fl += F.flats[f] * F.energy[f]; }
       const ms = a.track.slice(Math.floor(q.t * 100), Math.ceil(end * 100)).filter((v) => v != null);
-      return { t: q.t, dur: end - q.t, centroid: e ? c / e : 0, flat: e ? fl / e : 0, pitch: ms.length >= 3 ? median(ms) : null };
+      return { t: q.t, dur: end - q.t, centroid: e ? c / e : 0, flat: e ? fl / e : 0, pitch: ms.length >= 3 ? median(ms) : null, hit: q.attack };
     });
   } else starts = a.slices.map((s) => refineOnset(samples, sr, s.t));
   p.cuts = slices.map((s, i) => {
@@ -116,13 +116,20 @@ export function makePhrase(samples, sr, ctx, { fine = false } = {}) {
     // (with fine cuts a held note may run on past the end of its cut: the whole of it is kept)
     const held = notes.map((n) => ({ ...n, t: Math.max(n.t, t), dur: Math.min(n.t + n.dur, end) - Math.max(n.t, t), all: n.t + n.dur - Math.max(n.t, t) }))
       .filter((n) => n.dur >= 0.14).sort((x, y) => y.dur - x.dur).map((n) => (fine ? { ...n, dur: n.all } : n))[0] || null;
+    // how strong its first 60 ms are: what matters when it is used as a drum
+    let sq = 0, cnt = 0;
+    for (let j = Math.floor(attack * sr), e = Math.min(samples.length, j + Math.floor(0.06 * sr)); j < e; j++) { sq += samples[j] * samples[j]; cnt++; }
+    const rms = Math.sqrt(sq / Math.max(1, cnt)) + 1e-5;
     return {
       phrase: p, index: i, t, dur: end - t, attack: attack - t, peak,
+      hit: s.hit !== false, // does it start with an attack?
       gain: Math.max(0.3, Math.min(5, 0.45 / peak)), // evens out quiet and loud sounds
+      punch: Math.max(0.3, Math.min(16, 0.24 / rms, 1.3 / peak)), // the same for drums: by the energy of the attack, short of clipping
       pitch: held ? held.midi : s.pitch, centroid: s.centroid, flat: s.flat, held,
     };
   }).filter((c) => c.dur >= 0.04);
   if (!p.cuts.length) p.cuts = [{ phrase: p, index: 0, t: 0, dur: a.duration, attack: 0, peak: 0.3, gain: 1, pitch: a.medPitch, centroid: a.centroid, flat: a.flatness, held: null }];
+  p.peak = Math.max(...p.cuts.map((c) => c.peak));
   p.first = p.cuts[0].t + p.cuts[0].attack; // when the first sound in the recording starts
   p.hue = Math.round((p.id * 137.508) % 360);
   // a tune: at least three notes, not all the same
