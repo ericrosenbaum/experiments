@@ -215,6 +215,7 @@ export const OPS = {
   },
   every: (list, s) => { const n = Math.round(num(s.n, 2, 1, 64)), o = Math.round(num(s.offset, 0, 0, 63)); return list.filter((_, i) => i % n === o % n); },
   repeat: (list, s) => { const out = []; for (let i = Math.round(num(s.times, 2, 1, 64)); i > 0 && out.length < MAX_CLIPS; i--) out.push(...list); return out; },
+  flip: (list) => [...list].reverse(),
   palindrome: (list) => [...list, ...[...list].reverse().slice(1)],
   rotate: (list, s) => { const n = ((Math.round(num(s.by, 1, -999, 999)) % (list.length || 1)) + list.length) % (list.length || 1); return [...list.slice(n), ...list.slice(0, n)]; },
   vary,
@@ -331,7 +332,7 @@ formula { expr }                      your own per-sample effect. Variables: x (
 LIST STEPS:
 chop { seconds | parts, jitter 0..1 } cut every clip into equal pieces (the list becomes all the pieces)
 shuffle   sort { by: "pitch" | "loudness" | "length" | "brightness", order: "high" | "low" }   take { n, from: "start" | "end" | "random" }
-every { n, offset }   repeat { times } (the whole list again)   palindrome (forwards then backwards)   rotate { by }
+every { n, offset }   repeat { times } (the whole list again)   flip (the list in reverse order)   palindrome (forwards then backwards)   rotate { by }
 vary { do: opName, set: settingName, values: [...] | from + to | rand: [lo, hi], with: { other settings } }
   applies an effect to each clip with a different value: the values in turn, or a ramp from first clip to last, or random.
   e.g. { op:"vary", do:"speed", set:"semitones", from:0, to:12 } makes the pieces rise an octave.

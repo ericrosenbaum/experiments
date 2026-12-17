@@ -139,7 +139,35 @@ turns and a summary of the bank, and waits for a new patch or a "no change".
 A phrase with no words is answered straight away. The spoken instruction is
 itself kept as a sound. The states are listed at the top of `speakerphone.js`.
 
-**The model.** There is no server: the page calls the Anthropic API from the
-browser with a key pasted into Settings (kept in `localStorage`). Only the
-words go to the model, never audio. Without a key, a few plain words still
-work (`byKeyword` in `brain.js`).
+**What understands you.** Chosen in Settings:
+
+- *A small model on this device* (the default; `local.js`, `local-worker.js`,
+  `tools.js`). LFM2.5 350M or FunctionGemma 270M, run with transformers.js on
+  WebGPU. Models this small cannot write a patch, so they are given a dozen
+  simple functions (`choose_sounds`, `add_effect`, `change_pitch`, `chop_up`,
+  `make_chord`, ...). The calls edit a handful of settings and `compile` turns
+  the settings into a patch. `applyCalls` repairs their usual slips (a known
+  word passed to the wrong function, "an octave" answered with 2 semitones).
+  Nothing leaves the device.
+- *A Claude model* (`brain.js`). Writes whole patches, so it can combine every
+  building block. There is no server: the page calls the Anthropic API from
+  the browser with a key pasted into Settings (kept in `localStorage`). Only
+  the words go to the model, never audio.
+- *Nothing.* A few plain words (`byKeyword` in `brain.js`), which also cover
+  for a model that is still loading or that called nothing.
+
+How the small models did when tried (26 and 28 spoken instructions, run on a
+CPU with the 4-bit files unless noted; "right" in the first column means the
+right function, in the second the right function and values):
+
+| Model | Download | Right function | Exactly right, unseen phrasings |
+|---|---|---|---|
+| FunctionGemma 270M, 4-bit | 426 to 800 MB | 6 of 26 | |
+| FunctionGemma 270M, full precision | 570 MB as 16-bit | 15 of 26 | |
+| Qwen3 0.6B | 920 MB | 12 of 26 | |
+| LFM2 1.2B Tool | 1.2 GB | 15 of 26 | |
+| LFM2.5 350M | 255 MB | 20 of 26 | 14 of 28, with examples in the prompt |
+
+FunctionGemma is meant to be fine-tuned on the functions it will call, and
+that is the likely way to make this dependable: a few thousand made-up
+instructions with the right calls, which `tools.js` already defines.
