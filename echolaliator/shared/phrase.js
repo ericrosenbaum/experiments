@@ -30,7 +30,14 @@ export function notesFromTrack(track, hop = 0.01) {
   const notes = [];
   let cur = null, gap = 0;
   const close = () => {
-    if (cur && cur.vals.length >= 8) notes.push({ t: cur.i0 * hop, dur: (cur.i1 - cur.i0 + 1) * hop, midi: median(cur.vals) });
+    if (cur && cur.vals.length >= 8) {
+      const midi = median(cur.vals);
+      notes.push({
+        t: cur.i0 * hop, dur: (cur.i1 - cur.i0 + 1) * hop, midi,
+        wobble: cur.vals.reduce((sum, v) => sum + Math.abs(v - midi), 0) / cur.vals.length, // how far it strays from its pitch, in semitones
+        solid: cur.vals.length / (cur.i1 - cur.i0 + 1), // how much of it had a clear pitch
+      });
+    }
     cur = null;
   };
   track.forEach((m, i) => {
@@ -62,7 +69,9 @@ export function makePhrase(samples, sr, ctx) {
     let peak = 1e-4;
     for (let j = Math.floor(t * sr), e = Math.min(samples.length, Math.floor(Math.min(end, t + 0.25) * sr)); j < e; j++) peak = Math.max(peak, Math.abs(samples[j]));
     // the longest held note inside this cut, if any: what chords are built from
-    const held = notes.filter((n) => n.t >= t - 0.02 && n.t < end && n.dur >= 0.14).sort((x, y) => y.dur - x.dur)[0] || null;
+    // (the part of a note that falls inside the cut; a note is often detected a little before its attack)
+    const held = notes.map((n) => ({ ...n, t: Math.max(n.t, t), dur: Math.min(n.t + n.dur, end) - Math.max(n.t, t) }))
+      .filter((n) => n.dur >= 0.14).sort((x, y) => y.dur - x.dur)[0] || null;
     return {
       phrase: p, index: i, t, dur: end - t, attack: attack - t, peak,
       gain: Math.max(0.3, Math.min(5, 0.45 / peak)), // evens out quiet and loud sounds
