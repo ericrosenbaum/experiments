@@ -4,13 +4,14 @@ A from-scratch browser prototype of the [Echolaliator](https://www.ericrosenbaum
 it listens, cuts what it hears into phrases, tags each one, and when you pause
 it answers with something you played or said earlier.
 
-There are three versions, each at its own address:
+There are four versions, each at its own address:
 
 | Address | What it is |
 |---|---|
 | `/` | The first version, everything in one place: answering modes you pick, loops, speech, memory files. |
 | `chat/` | You make a sound, it makes a sound. It picks how to answer from the kind of sound you made, says why, and answers on your beat when it finds one. No loops, no speech recognition. |
 | `looper/` | Headphones on. Every sound goes into a bank, is cut into notes, and is worked into a loop that never stops: drums with accents and ghost notes, bass, chords, a melody. |
+| `speakerphone/` | It plays your own sounds back, and you tell it out loud how to change what it plays. Speech recognition, then a language model that rewrites a small audio patch. |
 
 No build step: open `index.html` from any static server (the microphone needs
 https or localhost). Speech recognition uses the browser's own recogniser, so
@@ -104,3 +105,41 @@ stretches into pieces. A part keeps up to four pieces: drums play their quiet
 hits with the others, bass and melody play each note with the piece nearest
 in pitch, and an unpitched melody takes its pieces in turn. Chords need a
 piece with a held note in it and play a little of what surrounds that note.
+
+## The speakerphone
+
+You make a sound, it answers with your own sounds, and anything you say is
+also read as a possible instruction: "play everything backwards", "put some
+reverb on it", "make a chord out of my highest notes". The instruction stays
+in force until the next one.
+
+| File | What is in it |
+|---|---|
+| `speakerphone/speakerphone.js` | the conversation: listening, the speech recogniser, asking the model, playing, the bank as a file |
+| `speakerphone/patch.js` | the patch language: what a patch is, every step (`OPS`), the text the model is given about it (`DOCS`) |
+| `speakerphone/dsp.js` | the signal processing itself, as plain functions on arrays of samples |
+| `speakerphone/brain.js` | the request to the model, its instructions and examples, and the few words understood without a model |
+
+**A patch** is JSON: `{ max_seconds, steps: [{ op, ...settings }] }`. The
+steps work on a list of clips. `pick` fills the list from the bank (whole
+recordings or single notes; newest, highest, loudest, random, ...), effect
+steps change each clip (reverse, speed, pitch, stretch, tune, filter, delay,
+reverb, chord, melody, `formula` for a hand-written per-sample effect, ...),
+list steps cut up and reorder (chop, shuffle, sort, take, vary), and combining
+steps make one clip (join, mix, loop, pattern, and the branching `layer`,
+`seq`, `chance`, `choose`). The patch is run afresh for every answer, and the
+result is one clip, never longer than `max_seconds` (8 unless you ask; 30 at
+most). The model can only write patches, so all it can ever do is play your
+recordings back.
+
+**The turn.** It listens, then answers, and ignores the microphone while it
+plays. When a phrase ends and the recogniser heard words, it waits for them
+(up to 1.8 s), sends them to the model with the current patch, the last few
+turns and a summary of the bank, and waits for a new patch or a "no change".
+A phrase with no words is answered straight away. The spoken instruction is
+itself kept as a sound. The states are listed at the top of `speakerphone.js`.
+
+**The model.** There is no server: the page calls the Anthropic API from the
+browser with a key pasted into Settings (kept in `localStorage`). Only the
+words go to the model, never audio. Without a key, a few plain words still
+work (`byKeyword` in `brain.js`).
