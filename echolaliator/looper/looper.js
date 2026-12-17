@@ -28,6 +28,7 @@ const CHOICES = [
   { key: 'evolve', label: 'Changes by itself', opts: ['Never', 'Slowly', 'Often', 'Constantly'] },
   { key: 'events', label: 'Events by itself', opts: ['Never', 'Sometimes', 'Often'] },
   { key: 'fills', label: 'Big fill', opts: ['When I ask', 'Every 4 loops', 'Every 2 loops'] },
+  { key: 'gaps', label: 'Gap for you', opts: ['When I ask', 'Every 8 loops', 'Every 4 loops', 'Every 2 loops'] },
   { key: 'scale', label: 'Scale', opts: Object.keys(G.SCALES) },
   { key: 'bars', label: 'Loop length', opts: ['1 bar', '2 bars'] },
 ];
@@ -37,13 +38,15 @@ const SWITCHES = [
   { key: 'lead', label: 'Melody' },
   { key: 'bends', label: 'Pitch bends' },
   { key: 'borrow', label: 'Borrow tunes I sing' },
+  { key: 'gate', label: 'Listen only in the gaps' },
 ];
-const DEFAULTS = { threshold: -38, bpm: 96, density: 1, dynamics: 2, swing: 0, evolve: 2, events: 1, fills: 2, scale: 0, bars: 1, bass: true, chord: true, lead: true, bends: true, borrow: true };
+const DEFAULTS = { threshold: -38, bpm: 96, density: 1, dynamics: 2, swing: 0, evolve: 2, events: 1, fills: 2, gaps: 2, gate: true, scale: 0, bars: 1, bass: true, chord: true, lead: true, bends: true, borrow: true };
 const STORE = 'echolaliator-looper-v1';
-// A chord is one sound layered at several pitches, so that sound has to be a
-// steady, clearly pitched, held note: at least a quarter of a second, pitched
-// nearly throughout, and not wandering.
-const chordable = (c) => !!c.held && c.held.dur >= 0.25 && c.held.solid >= 0.9 && c.held.wobble <= 0.35;
+// A chord is one sound layered at several pitches, so that sound has to have
+// a held note in it: a fifth of a second or more, mostly pitched, not
+// wandering far. Whatever comes just before and after the held part is
+// played too, so chords can be a little strange.
+const chordable = (c) => !!c.held && c.held.dur >= 0.2 && c.held.solid >= 0.7 && c.held.wobble <= 0.6;
 const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem(STORE) || '{}'));
 const save = () => localStorage.setItem(STORE, JSON.stringify(S));
 const SWING = [0, 0.16, 0.33]; // how late the off sixteenths are, in steps
@@ -51,6 +54,7 @@ const EVOLVE_BARS = [0, 8, 2, 1]; // bars between changes
 const EVENT_REST = [0, 8, 4]; // bars with no event after one ends
 const EVENT_ODDS = [0, 0.2, 0.45]; // after that, the chance of one starting on each bar
 const FILL_LOOPS = [0, 4, 2];
+const GAP_LOOPS = [0, 8, 4, 2];
 
 // ---------- state ----------
 const bank = [];
@@ -79,7 +83,7 @@ function say(text) {
   while ($('news').children.length > 3) $('news').lastChild.remove();
 }
 const num = (p) => 'sound ' + p.id;
-const NO_CHORD = 'No chords yet: they need one steady, clearly pitched note held for a quarter of a second or more.';
+const NO_CHORD = 'No chords yet: they need a sound with a note in it held for a fifth of a second or more.';
 const the = (t, verb = true) => `the ${t.name.toLowerCase()}${verb ? (t.id === 'chord' ? ' are' : ' is') : ''}`;
 
 // ---------- casting: which sound plays which part ----------
@@ -105,7 +109,18 @@ function cast(t, from = pool(), fresh = false) {
   let r = ranked(t.id, from);
   if (fresh && r.length > 1) r = r.filter((c) => c !== t.sounds[0]);
   const top = r.slice(0, Math.max(1, Math.ceil(r.length / 4)));
-  t.sounds = [any(top)];
+  voice(t, any(top), top);
+}
+// Give a part its sound, plus up to three more pieces to vary it with:
+//   drums    the next best for the part; they play the quiet hits
+//   bass, melody   other pitched pieces of the same recording (each note is
+//            played by the piece nearest it in pitch), or, for a recording
+//            with no clear pitch, its other pieces, taken in turn
+function voice(t, main, top = []) {
+  let more = [];
+  if (t.drum) more = top.filter((c) => c !== main);
+  else if (t.id !== 'chord') more = main.phrase.cuts.filter((c) => c !== main && c.dur >= 0.06 && (c.pitch != null) === (main.pitch != null));
+  t.sounds = [main, ...more.map((c) => [Math.random(), c]).sort((a, b) => a[0] - b[0]).slice(0, 3).map((x) => x[1])];
   t.flash = performance.now();
   tuneDrums();
 }
@@ -174,7 +189,7 @@ function integrate(p, again = false) {
   if (p.tune && S.borrow && S.lead) {
     // its tune, sometimes sung by a different sound
     const voices = pool().filter((c) => c.pitch != null && c.phrase !== p);
-    if (voices.length && chance(0.6)) { T.lead.sounds = [any(voices)]; extra = ` Its tune went to the melody, sung by ${num(T.lead.sounds[0].phrase)}.`; }
+    if (voices.length && chance(0.6)) { voice(T.lead, any(voices)); extra = ` Its tune went to the melody, sung by ${num(T.lead.sounds[0].phrase)}.`; }
     else { cast(T.lead, p.cuts); extra = ' Its tune went to the melody.'; }
     write(T.lead, { tune: p.tune, from: p });
     soon(T.lead);
@@ -205,7 +220,7 @@ const CHANGES = [
     const tunes = bank.filter((p) => p.tune && p !== T.lead.tuneOf);
     if (S.borrow && tunes.length && chance(0.5)) {
       const p = any(tunes), voices = pool().filter((c) => c.pitch != null && c.phrase !== p);
-      if (voices.length) T.lead.sounds = [any(voices)];
+      if (voices.length) voice(T.lead, any(voices));
       write(T.lead, { tune: p.tune, from: p });
       return `The melody borrowed the tune from ${num(p)}, sung by ${num(T.lead.sounds[0].phrase)}.`;
     }
@@ -409,10 +424,10 @@ function solo() {
 // Stop-time: the band stops short and leaves the end of the loop empty for
 // you. Either the last beat goes silent, or there is one hit and then two
 // beats (or a whole bar) of silence.
-function stopTime() {
+function stopTime(asked) {
   const act = TRACKS.filter(live);
   if (!act.length) return 'Nothing is playing to stop.';
-  const kind = any(['beat', 'beat', 'hit', 'hit', 'hit', 'bar']), span = { beat: 4, hit: 8, bar: 16 }[kind], loops = chance(0.4) ? 2 : 1;
+  const kind = any(S.gate ? ['beat', 'hit', 'hit', 'bar', 'bar'] : ['beat', 'beat', 'hit', 'hit', 'hit', 'bar']), span = { beat: 4, hit: 8, bar: 16 }[kind], loops = chance(0.4) ? 2 : 1;
   let from = Math.floor(nextStep / steps) * steps + steps - span;
   while (from <= nextStep) from += steps;
   const gaps = Array.from({ length: loops }, (_, i) => ({ from: from + i * steps, to: from + i * steps + span }));
@@ -422,11 +437,15 @@ function stopTime() {
       const root = G.rootAt(harmony, gap.from % steps);
       t.once.set(gap.from, { v: t.id === 'hat' ? 0.9 : 1, len: 2, deg: t.id === 'lead' ? root + scale().length : root, degs: [root, root + 2, root + 4], ev: true });
     }
-    at(gap.from, (e) => { e.off = ALL(); });
+    at(gap.from, (e) => {
+      e.off = ALL();
+      const late = io.roundTripGuess(), sd = stepDur(); // what it plays reaches the microphone's clock this much later
+      hearing = { t0: nextTime + late + (kind === 'beat' ? 0 : 1.5 * sd), t1: nextTime + late + span * sd };
+    });
     at(gap.to, (e) => { e.off = new Set(); const next = gaps[i + 1]; if (next) { e.gap = next; e.cutAt = next.from; } });
   });
   const what = { beat: 'the last beat of the loop is left empty for you', hit: 'a hit, then two beats of silence for you', bar: 'a hit, then a whole bar of silence for you' }[kind];
-  say(`Stop-time: ${what}${loops > 1 ? ', twice' : ''}.`);
+  if (asked || !GAP_LOOPS[S.gaps]) say(`Stop-time: ${what}${loops > 1 ? ', twice' : ''}.`);
 }
 
 const EVENTS = [
@@ -444,6 +463,7 @@ function onLoop() {
   remember();
   idle++;
   const bars = steps / 16;
+  if (GAP_LOOPS[S.gaps] && loopCount % GAP_LOOPS[S.gaps] === 0) { stopTime(false); return; }
   if (S.events && idle * bars > EVENT_REST[S.events] && chance(Math.min(0.9, EVENT_ODDS[S.events] * bars))) {
     const open = mix(EVENTS.filter((e) => e.w && e.id !== lastEvent));
     let r = Math.random() * open.reduce((a, e) => a + e.w, 0);
@@ -466,6 +486,7 @@ function play() {
 }
 function stop() {
   cancel();
+  hearing = null;
   playing = false;
   clearInterval(timer);
   io.stopAll();
@@ -508,21 +529,28 @@ function sound(t, cell, when, n) {
   }
   const room = ev && ev.cutAt > n ? (ev.cutAt - n) * sd : Infinity; // nothing rings on into a silence that is coming
   if (t.drum) {
-    const c = cell.cut || t.sounds[0], rate = 2 ** (t.shift / 12);
+    const c = cell.cut || (cell.v < 0.5 && t.sounds.length > 1 ? t.sounds[1 + ((n % steps) % (t.sounds.length - 1))] : t.sounds[0]), rate = 2 ** (t.shift / 12); // quiet hits use the other pieces
     const max = t.id === 'hat' ? 0.09 : t.id === 'kick' ? 0.3 : 0.22;
     io.play({ buffer: c.phrase.buffer, when, offset: c.t, dur: Math.min(c.dur / rate, max, room), gain: c.gain * cell.v ** 1.6 * (t.id === 'hat' ? 0.5 : 0.9), rate, decay: true });
     return;
   }
   const degs = t.id === 'chord' ? cell.degs : [cell.deg];
   degs.forEach((deg, i) => {
-    const c = t.id === 'chord' ? t.sounds[0] : cell.cut || t.sounds[0]; // a chord is always one sound, layered
+    const main = cell.cut || t.sounds[0]; // a chord is always one sound, layered
     // an unpitched sound is treated as if it were the key note
+    const base = main.pitch != null ? main.pitch : keyMidi(60);
+    let target = keyMidi(base) + G.degToSemis(scale(), deg) + (cell.semi || 0);
+    if (t.id === 'bass') target -= base > 52 ? 12 : 0;
+    if (t.id === 'chord') while (target - base > 9) target -= 12; // keep chords close to the sound's own pitch
+    let c = main;
+    if (!cell.cut && t.id !== 'chord' && t.sounds.length > 1) {
+      if (main.pitch != null) c = t.sounds.reduce((best, x) => (Math.abs(x.pitch - target) < Math.abs(best.pitch - target) ? x : best)); // the piece that needs the least shifting
+      else c = t.sounds[t.cells.slice(0, n % steps).filter(Boolean).length % t.sounds.length]; // its pieces in turn, the same each time round
+    }
     const own = c.pitch != null ? c.pitch : keyMidi(60);
-    let target = keyMidi(own) + G.degToSemis(scale(), deg) + (cell.semi || 0);
-    if (t.id === 'bass') target -= own > 52 ? 12 : 0;
-    if (t.id === 'chord') while (target - own > 9) target -= 12; // keep chords close to the sound's own pitch
     const rate = Math.max(0.25, Math.min(4, 2 ** ((target - own) / 12)));
-    const from = t.id === 'chord' ? c.held.t : c.t, end = t.id === 'chord' ? c.held.t + c.held.dur : c.t + c.dur;
+    // a chord plays its held note with a little of whatever comes before and after it
+    const from = t.id === 'chord' ? Math.max(c.t, c.held.t - 0.12) : c.t, end = t.id === 'chord' ? c.held.t + c.held.dur + 0.2 : c.t + c.dur;
     io.play({
       buffer: c.phrase.buffer, when, offset: from, rate,
       dur: Math.min((end - from) / rate, cell.len * sd * (t.id === 'chord' ? 1.6 : 1.05), room),
@@ -539,12 +567,21 @@ function setTempo(bpm) {
 }
 
 // ---------- the microphone ----------
+// While the loop plays it listens only in the silences it leaves (unless
+// "Listen only in the gaps" is off). `hearing` is the silence now or next, in
+// audio-clock time as the microphone sees it.
+let hearing = null;
+const loopDur = () => steps * stepDur();
+const openAt = (t) => !playing || !S.gate || (!!hearing && t >= hearing.t0 && t <= hearing.t1);
 function onChunk(chunk, t) {
   levelDb = rmsDb(chunk);
-  seg.feed(chunk, levelDb, t);
+  if (openAt(t)) seg.feed(chunk, levelDb, t);
+  else if (seg.active && hearing && t <= hearing.t1 + 0.15) seg.feed(chunk, levelDb, t); // a moment to finish
+  else if (seg.active) seg.finish(); // the band is back: whatever was being recorded ends here
+  else seg.pre.length = 0;
 }
 function onPhrase(samples) {
-  const p = makePhrase(samples, io.sr, io.ctx);
+  const p = makePhrase(samples, io.sr, io.ctx, { fine: true });
   bank.push(p);
   if (bank.length > 24) remove(bank.find((x) => x !== p && !TRACKS.some((t) => t.sounds.some((c) => c.phrase === x))) || bank[0], true);
   integrate(p);
@@ -555,7 +592,7 @@ async function listen(on) {
   if (on) {
     io.ensure();
     try { await io.openMic(); } catch (err) { say('Could not open the microphone: ' + err.message); return; }
-    if (!seg) seg = new Segmenter(io.sr, () => ({ threshold: S.threshold, pause: 0.3, minDur: 0.06, minLoud: 6 }), onPhrase);
+    if (!seg) seg = new Segmenter(io.sr, () => ({ threshold: S.threshold, pause: 0.3, minDur: 0.06, minLoud: 6, maxDur: loopDur() }), onPhrase);
   } else { io.closeMic(); if (seg) seg.reset(); levelDb = -100; }
   listening = on;
   renderTransport();
@@ -593,7 +630,13 @@ function renderBank() {
     b.append(el('b', '', p.id), p.wave || (p.wave = chipWave(p)));
     b.setAttribute('aria-label', `Sound ${p.id}, ${p.duration.toFixed(1)} seconds, ${p.cuts.length} notes`);
     b.setAttribute('aria-pressed', p === selected);
-    b.onclick = () => { selected = selected === p ? null : p; if (selected) audition(p); renderBank(); };
+    if (heard && heard.p === p) { b.classList.add('playing'); b.style.setProperty('--dur', p.duration + 's'); b.style.setProperty('--at', -(io.ctx.currentTime - heard.t0) + 's'); }
+    b.onclick = () => {
+      if (stopped === p) { renderBank(); return; } // the tap that stopped it
+      selected = selected === p ? null : p;
+      if (selected) audition(p);
+      renderBank();
+    };
     return b;
   }));
   $('bank').scrollLeft = selected ? $('bank').scrollLeft : $('bank').scrollWidth;
@@ -610,10 +653,27 @@ function renderBank() {
     return b;
   }));
 }
+// Hearing one sound on its own. Any tap or key anywhere stops it.
+let heard = null, stopped = null;
 function audition(p) {
   io.ensure();
-  io.play({ buffer: p.buffer, when: io.ctx.currentTime + 0.02, dur: p.duration, gain: Math.min(3, 0.45 / Math.max(0.05, ...p.cuts.map((c) => c.peak))) });
+  hush();
+  const t0 = io.ctx.currentTime + 0.02;
+  const src = io.play({ buffer: p.buffer, when: t0, dur: p.duration, gain: Math.min(3, 0.45 / Math.max(0.05, ...p.cuts.map((c) => c.peak))) });
+  const mine = heard = { p, src, t0 };
+  src.addEventListener('ended', () => { if (heard === mine) { heard = null; unlight(); } });
 }
+function hush() {
+  stopped = heard ? heard.p : null;
+  if (!heard) return;
+  const h = heard;
+  heard = null;
+  try { h.src.stop(); } catch {}
+  unlight();
+}
+const unlight = () => { for (const b of document.querySelectorAll('.chip.playing')) b.classList.remove('playing'); };
+document.addEventListener('pointerdown', hush, true);
+document.addEventListener('keydown', hush, true);
 
 // ---------- the grid ----------
 // Drawn on a canvas every frame. Columns are sixteenth notes; a cell's colour
@@ -671,7 +731,7 @@ function draw() {
         (c.degs || [c.deg]).forEach((d, i) => {
           const cy = y + h - 5 - ((d - lo) / Math.max(1, hi - lo)) * (h - 10);
           g.globalAlpha = dim * (0.35 + 0.65 * c.v);
-          g.fillStyle = colour(c.cut || t.sounds[i % Math.max(1, t.sounds.length)]);
+          g.fillStyle = colour(c.cut || t.sounds[0]);
           g.fillRect(x, cy - 3, Math.max(3, Math.min(c.len, steps - s) * cw - 3), 6);
           if (c.scoop || c.fall) { g.fillStyle = '#FFD479'; g.fillRect(c.scoop ? x : x + c.len * cw - 6, cy - 5, 3, 3); } // a bend
         });
@@ -762,7 +822,7 @@ function renderTransport() {
   $('play').disabled = !bank.length;
   $('mic').classList.toggle('on', listening);
   $('mic').setAttribute('aria-pressed', listening);
-  $('micLabel').textContent = listening ? 'Listening' : 'Mic is off';
+
   $('heroStart').hidden = listening;
   $('heroWait').hidden = !listening;
 }
@@ -786,7 +846,7 @@ function buildUI() {
     return b;
   }));
   $('clear').onclick = () => { if (confirm('Throw away every sound and the loop?')) { while (bank.length) remove(bank[0], true); renderBank(); $('news').replaceChildren(); } };
-  $('pickedPlay').onclick = () => selected && audition(selected);
+  $('pickedPlay').onclick = () => { if (selected && stopped !== selected) audition(selected); renderBank(); };
   $('pickedDelete').onclick = () => { if (selected) { say(`Sound ${selected.id} thrown away.`); remove(selected); } };
   renderControls(); renderTransport(); renderBank(); renderKey();
 }
@@ -795,6 +855,14 @@ function frame() {
   $('level').style.width = Math.max(0, Math.min(1, (levelDb + 70) / 60)) * 100 + '%';
   $('level').classList.toggle('loud', levelDb > S.threshold);
   $('mic').classList.toggle('hearing', !!seg && seg.active);
+  // is it taking in sound right now?
+  const now = io.ctx ? io.ctx.currentTime : 0, open = listening && (openAt(now) || (!!seg && seg.active));
+  const state = !listening ? 'off' : open ? 'open' : 'shut';
+  if ($('strip').dataset.state !== state) {
+    $('strip').dataset.state = state;
+    $('micLabel').textContent = { off: 'Mic is off', open: playing && S.gate ? 'Listening: go' : 'Listening', shut: 'Waiting for a gap' }[state];
+  }
+  $('pickedPlay').textContent = heard && heard.p === selected ? 'Stop' : 'Hear it';
   for (const b of $('events').children) b.classList.toggle('on', !!ev && ev.name === b.dataset.id);
   draw();
 }

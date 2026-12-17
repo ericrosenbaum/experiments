@@ -62,3 +62,19 @@ main { max-width: 760px; margin: 0 auto; padding: 12px 12px calc(40px + env(safe
   .hero h2 { font-size: 23px; }
 }
 .seg button:disabled { opacity: 0.35; cursor: default; }
+
+/* is it taking in sound? green and pulsing when it is, amber and faded when the loop is playing over you */
+.strip { padding: 6px 8px; margin: -6px -8px; border-radius: 28px; border: 2px solid transparent; }
+.strip[data-state=open] { border-color: var(--live); background: rgba(79, 208, 138, 0.12); }
+.strip[data-state=open] .mic { background: var(--live); border-color: var(--live); color: #06210F; font-weight: 600; }
+.strip[data-state=open] .mic i { background: #06210F; animation: pulse 0.7s infinite alternate; }
+.strip[data-state=shut] .mic { border-color: var(--accent); color: var(--accent); }
+.strip[data-state=shut] .mic i { background: none; border: 2px solid var(--accent); }
+.strip[data-state=shut] .meter { opacity: 0.35; }
+@keyframes pulse { to { transform: scale(1.5); } }
+/* a sound being played on its own: lit, with a line running across it */
+.chip { position: relative; overflow: hidden; }
+.chip.playing { border-color: var(--text); background: var(--well); box-shadow: 0 0 0 2px var(--hue); }
+.chip.playing::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 3px; background: var(--text); animation: sweep var(--dur) linear var(--at) forwards; }
+@keyframes sweep { to { left: 100%; } }
+@media (prefers-reduced-motion: reduce) { .strip[data-state=open] .mic i { animation: none; } }

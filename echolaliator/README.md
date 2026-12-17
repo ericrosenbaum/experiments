@@ -91,3 +91,16 @@ that are silent meanwhile (`begin`, `at` and `EVENTS` in `looper.js`).
 | Stop-time | the end of the loop is left silent for you: the last beat, or a hit and then two beats or a bar of silence |
 
 A sound recorded during a breakdown or drop-out brings its part straight back in.
+
+**When it listens (looper).** With "Listen only in the gaps" on (the default),
+the microphone is ignored while the loop is sounding. It records when the loop
+is stopped and in the silences stop-time leaves, which come round every few
+loops ("Gap for you"). The microphone button is green while it is taking in
+sound and amber while it waits. A recording is never longer than one loop.
+
+**Cutting a recording up (looper).** `makePhrase(..., { fine: true })` cuts at
+every attack, every rise in level and every change of note, and breaks long
+stretches into pieces. A part keeps up to four pieces: drums play their quiet
+hits with the others, bass and melody play each note with the piece nearest
+in pitch, and an unpitched melody takes its pieces in turn. Chords need a
+piece with a held note in it and play a little of what surrounds that note.
