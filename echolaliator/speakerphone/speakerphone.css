@@ -47,7 +47,19 @@ body { display: flex; flex-direction: column; height: 100dvh; }
 
 .dock { display: flex; align-items: center; gap: 16px; padding: 10px 20px calc(10px + env(safe-area-inset-bottom)) 12px; background: var(--panel); border-top: 1px solid var(--line); }
 .dock .meter { max-width: 420px; }
-#mark { position: absolute; top: -4px; bottom: -4px; width: 3px; border-radius: 2px; background: var(--text); opacity: 0.55; }
+.sheet.wide { right: auto; left: 0; }
+@media (min-width: 760px) { .sheet.wide { width: 520px; } }
+.fn { padding: 10px 0; border-top: 1px solid var(--line); }
+.fn h4 { margin: 0 0 2px; font-size: 15px; }
+.fn p { margin: 3px 0; font-size: 14px; }
+.fn code, #guideChain code { font: 12px ui-monospace, Menlo, Consolas, monospace; background: var(--well); border-radius: 5px; padding: 1px 5px; }
+.fn .param { padding-left: 14px; color: var(--dim); font-size: 13px; }
+.fn .values { display: block; color: var(--text); font: 12px ui-monospace, Menlo, Consolas, monospace; margin-top: 2px; }
+.fn .say { color: var(--dim); font-style: italic; }
+#guideRules, #guideChain { padding-left: 20px; font-size: 14px; }
+#guideRules li, #guideChain li { margin: 4px 0; }
+#guideDocs { white-space: pre-wrap; font: 12px/1.5 ui-monospace, Menlo, Consolas, monospace; background: var(--well); border-radius: 10px; padding: 12px; }
+details summary { cursor: pointer; min-height: 32px; }
 .mic { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 20px 0 16px; border-radius: 24px; background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
 .mic i { width: 12px; height: 12px; border-radius: 50%; background: #fff; }
 .mic.on { background: var(--panel); border-color: var(--line2); color: var(--text); }
@@ -66,4 +78,5 @@ body { display: flex; flex-direction: column; height: 100dvh; }
 .row { display: flex; gap: 8px; }
 .row input { flex: 1; min-width: 0; }
 @media (min-width: 760px) { .top { padding: 10px 20px 10px 28px; } .dock { justify-content: center; } }
-@media (max-width: 430px) { h1 { font-size: 16px; } .top { gap: 7px; padding-left: 12px; } #menu { padding: 0 8px; } }
+.top button { white-space: nowrap; }
+@media (max-width: 520px) { h1 { font-size: 16px; } h1 span { display: none; } .top { gap: 7px; padding-left: 12px; } #menu, #help { padding: 0 8px; } }

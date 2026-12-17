@@ -22,7 +22,8 @@ import { run, outline, START_PATCH, DEFAULT_SECONDS } from './patch.js';
 import { resample } from './dsp.js';
 import { createBrain, byKeyword, MODELS, KEYWORDS } from './brain.js';
 import { createLocal, LOCAL_MODELS } from './local.js';
-import { applyCalls, compile, summarize, START } from './tools.js';
+import { applyCalls, compile, summarize, START, TOOLS, HELP, CHAIN, RULES } from './tools.js';
+import { DOCS } from './patch.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => {
@@ -34,7 +35,8 @@ const el = (tag, cls, text) => {
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // brain: 'lfm' | 'gemma' (on this device, see local.js), a Claude model id (needs a key), or 'words'
-const DEFAULTS = { pause: 0.7, key: '', brain: 'lfm' };
+// auto: the listening level sets itself from the room; otherwise it is `threshold`
+const DEFAULTS = { pause: 0.7, key: '', brain: 'lfm', tunedRepo: '', auto: true, threshold: -40 };
 const STORE = 'echolaliator-speakerphone-v1';
 const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem(STORE) || '{}'));
 const save = () => localStorage.setItem(STORE, JSON.stringify(S));
@@ -48,7 +50,9 @@ const history = []; // earlier patches, for "go back"
 const recent = []; // what was said and what came of it, for the model
 let seg = null, started = false, state = 'off', epoch = 0; // epoch changes on Stop, so late results are dropped
 let speakUntil = 0, listenFrom = 0, asking = null;
-let floorDb = -62, threshold = -46, levelDb = -100, livePitch = 0;
+let floorDb = -60, threshold = -46, levelDb = -100, shownDb = -100, livePitch = 0;
+const levels = new Float32Array(300); // the last three seconds or so of microphone levels
+let levelN = 0, levelI = 0, settleUntil = 0, spreadDb = 0, topDb = -100;
 const live = new Float32Array(4096);
 let liveBars = [], livePeak = 0, liveChunks = 0, anim = null;
 
@@ -102,7 +106,7 @@ function createEars() {
     // The words of the phrase that has just ended. If the recogniser is still
     // making up its mind, give it up to `ms` to finish.
     async words(ms) {
-      if (interim || performance.now() - lastAt < 500) {
+      if (interim || performance.now() - lastAt < 400) {
         await Promise.race([new Promise((r) => { wake = r; }), wait(ms)]);
         wake = null;
       }
@@ -122,14 +126,13 @@ function onChunk(chunk, t) {
   if (!seg) return;
   if (state !== 'listening' && state !== 'hearing') { seg.reset(); return; }
   if (t < listenFrom) return; // the tail of its own answer, still in the room
-  if (!seg.active) { // follow the room: quick to fall, slow to rise
-    floorDb += (levelDb - floorDb) * (levelDb < floorDb ? 0.2 : 0.004);
-    threshold = Math.max(-58, Math.min(-22, floorDb + 14));
-  }
+  followRoom(t);
+  if (t < settleUntil) return; // just switched on: measure the room before listening for anything
   const ev = seg.feed(chunk, levelDb, t);
-  if (ev === 'start') { setState('hearing'); if (ears) ears.fresh(); liveBars = []; livePeak = 0; liveChunks = 0; }
+  if (ev === 'start') { topDb = levelDb; setState('hearing'); if (ears) ears.fresh(); liveBars = []; livePeak = 0; liveChunks = 0; }
   else if (ev === 'end') { liveBars = []; if (state === 'hearing') setState('listening'); }
   if (seg.active) {
+    if (levelDb > topDb) topDb = levelDb;
     for (let i = 0; i < chunk.length; i++) livePeak = Math.max(livePeak, Math.abs(chunk[i]));
     if (++liveChunks % 5 === 0) {
       liveBars.push({ a: Math.sqrt(Math.min(1, livePeak * 2.5)), m: livePitch ? hzToMidi(livePitch) : null });
@@ -138,8 +141,28 @@ function onChunk(chunk, t) {
     }
   }
 }
+// The listening level, set from the room. The room's own noise is taken to be
+// the quietest tenth of the last three seconds. That drops at once when the
+// room goes quiet and creeps up (3 dB a second) when it gets noisier, so a
+// steady noise cannot hold a recording open for long, and a held note is not
+// mistaken for the room. A sound counts when it is 10 to 18 dB above that.
+function followRoom(t) {
+  levels[levelI] = levelDb;
+  levelI = (levelI + 1) % levels.length;
+  levelN = Math.min(levelN + 1, levels.length);
+  if (levelI % 10 || levelN < 20) return;
+  const sorted = Float32Array.from(levels.subarray(0, levelN)).sort(), low = sorted[Math.floor(levelN * 0.1)];
+  // An uneven noise (typing, traffic) needs more room above it than a steady hum does.
+  const spread = Math.min(sorted[Math.floor(levelN * 0.4)] - low, spreadDb + 0.2);
+  spreadDb = t < settleUntil ? sorted[Math.floor(levelN * 0.4)] - low : spread;
+  floorDb = low < floorDb || t < settleUntil ? low : Math.min(low, floorDb + 0.3);
+  threshold = S.auto ? Math.max(-62, Math.min(-18, floorDb + Math.max(10, Math.min(18, 3 * spreadDb)))) : S.threshold;
+}
+// Once a sound is under way it has to stay within 30 dB of its own loudest
+// moment, so the room's murmur after a loud phrase does not hold it open.
+const hearingLevel = () => (seg && seg.active && S.auto ? Math.max(threshold, topDb - 30) : threshold);
 // While words are arriving, wait a little longer before deciding you have finished.
-const segConfig = () => ({ threshold, minDur: 0.05, minLoud: 5, maxDur: 20, pause: ears && ears.heardSomething ? Math.max(S.pause, 0.9) : S.pause });
+const segConfig = () => ({ threshold: hearingLevel(), minDur: 0.05, minLoud: 5, maxDur: 20, pause: ears && ears.heardSomething ? Math.max(S.pause, 0.9) : S.pause });
 
 function describe(p) {
   if (p.words) return null;
@@ -158,7 +181,7 @@ async function onPhrase(samples) {
   bank.push(p);
   if (bank.length > MAX_BANK) bank.shift();
   const turn = addTurn({ who: 'you', bars: p.bars, replay: () => play(p.buffer.getChannelData(0), null) });
-  const words = ears ? await ears.words(1800) : '';
+  const words = ears ? await ears.words(1200) : '';
   if (my !== epoch) return;
   if (ears) ears.stop();
   p.words = words;
@@ -331,7 +354,8 @@ async function start() {
   $('mic').classList.add('on');
   $('mic').setAttribute('aria-pressed', 'true');
   $('micLabel').textContent = 'Stop';
-  if (isLocal()) local.load(S.brain);
+  if (isLocal()) local.load(S.brain, S.tunedRepo);
+  levelN = levelI = 0; settleUntil = io.ctx.currentTime + 0.7;
   if (!bank.length && !$('turns').children.length) addSys('Listening. Make a sound, or tell it what to do.');
   resume();
 }
@@ -397,7 +421,7 @@ async function importBank(file) {
 function buildUI() {
   $('mic').onclick = () => (started ? stop() : start());
   $('introStart').onclick = start;
-  $('introKey').textContent = isLocal() ? `To understand you it downloads a small language model the first time (${LOCAL_MODELS[S.brain].name.match(/about \d+ MB/)[0]}), which then runs on this device. Until it is ready, and whenever it is unsure, a few plain words still work. Other choices are in Settings.` : '';
+  $('introKey').textContent = isLocal() ? `To understand you it downloads a small language model the first time (${(LOCAL_MODELS[S.brain].name.match(/about \d+ MB/) || ['a few hundred MB'])[0]}), which then runs on this device. Until it is ready, and whenever it is unsure, a few plain words still work. Other choices are in Settings.` : '';
   $('introKey').hidden = !isLocal();
   $('keywords').textContent = KEYWORDS;
   const sheet = (open) => { $('sheet').hidden = !open; (open ? $('closeSheet') : $('menu')).focus(); };
@@ -408,14 +432,15 @@ function buildUI() {
 
   $('key').value = S.key;
   $('key').onchange = (e) => { S.key = e.target.value.trim(); save(); };
-  for (const [id, m] of Object.entries(LOCAL_MODELS)) $('model').append(Object.assign(el('option', '', m.name), { value: id }));
+  for (const id of ['lfm', 'gemma', 'tuned']) $('model').append(Object.assign(el('option', '', LOCAL_MODELS[id].name), { value: id }));
   for (const m of MODELS) $('model').append(Object.assign(el('option', '', m.name + ', needs a key'), { value: m.id }));
   $('model').append(Object.assign(el('option', '', 'Nothing: a few plain words only'), { value: 'words' }));
   if (![...$('model').options].some((o) => o.value === S.brain)) S.brain = DEFAULTS.brain;
   $('model').value = S.brain;
   $('model').onchange = (e) => {
     S.brain = e.target.value; save();
-    if (isLocal()) { if (started) local.load(S.brain); } else { local.drop(); $('localStatus').textContent = 'not in use'; }
+    $('tunedField').hidden = S.brain !== 'tuned';
+    if (isLocal()) { if (started) local.load(S.brain, S.tunedRepo); } else { local.drop(); $('localStatus').textContent = 'not in use'; }
   };
   $('typeForm').onsubmit = async (e) => {
     e.preventDefault();
@@ -429,6 +454,24 @@ function buildUI() {
     await instruct(words, my);
     if (my === epoch && bank.length && (state === 'listening' || state === 'off')) answer();
   };
+
+  $('tunedField').hidden = S.brain !== 'tuned';
+  $('tunedRepo').value = S.tunedRepo;
+  $('tunedRepo').onchange = (e) => { S.tunedRepo = e.target.value.trim(); save(); if (started && S.brain === 'tuned') local.load('tuned', S.tunedRepo); };
+
+  // the listening level: sets itself, until the mark on the meter is dragged
+  $('threshold').value = S.auto ? threshold : S.threshold;
+  $('threshold').oninput = (e) => { S.auto = false; S.threshold = threshold = +e.target.value; $('auto').checked = false; save(); };
+  $('auto').checked = S.auto;
+  $('auto').onchange = (e) => { S.auto = e.target.checked; if (!S.auto) S.threshold = threshold; save(); };
+  if (!S.auto) threshold = S.threshold;
+
+  buildGuide();
+  const guide = (open) => { $('guide').hidden = !open; (open ? $('closeGuide') : $('help')).focus(); };
+  $('help').onclick = () => { $('intro').hidden = true; guide($('guide').hidden); };
+  $('closeGuide').onclick = () => guide(false);
+  $('guideScrim').onclick = () => guide(false);
+  $('guide').onkeydown = (e) => { if (e.key === 'Escape') guide(false); };
 
   const pause = $('pause'), show = () => { $('pauseOut').textContent = S.pause.toFixed(2) + ' s'; };
   pause.value = S.pause; show();
@@ -447,15 +490,39 @@ function buildUI() {
   showNow();
 }
 
+// ---------- what to say ----------
+// Written out from the functions themselves (tools.js), so it cannot drift.
+function buildGuide() {
+  const list = $('guideFns');
+  for (const { function: f } of TOOLS) {
+    const [title, say] = HELP[f.name] || [f.name, ''], props = Object.entries(f.parameters.properties), item = el('div', 'fn');
+    item.append(el('h4', '', title), el('code', '', `${f.name}(${props.map(([k]) => (f.parameters.required.includes(k) ? k : k + '?')).join(', ')})`), el('p', '', f.description));
+    for (const [k, v] of props) {
+      const row = el('p', 'param');
+      row.append(el('code', '', k), ` ${v.type}${f.parameters.required.includes(k) ? '' : ', optional'}. ${v.description}`);
+      if (v.enum) row.append(el('span', 'values', v.enum.join(' · ')));
+      item.append(row);
+    }
+    item.append(el('p', 'say', 'Say: ' + say));
+    list.append(item);
+  }
+  for (const [name, what] of CHAIN) { const li = el('li', '', what + ' '); li.append(el('code', '', name)); $('guideChain').append(li); }
+  for (const r of RULES) $('guideRules').append(el('li', '', r));
+  $('guideDocs').textContent = DOCS;
+}
+
 // ---------- every frame: the meter, the sound being made, the playhead ----------
 let tick = 0, liveDrawn = 0;
 function frame() {
   requestAnimationFrame(frame);
   const now = io.ctx ? io.ctx.currentTime : 0, pos = (db) => Math.max(0, Math.min(1, (db + 70) / 60)) * 100 + '%';
   if (io.ctx && tick++ % 3 === 0) livePitch = state === 'hearing' ? detectPitch(live, io.sr) : 0;
-  $('level').style.width = pos(started ? levelDb : -100);
-  $('level').classList.toggle('loud', state === 'hearing' || (state === 'listening' && levelDb > threshold));
-  $('mark').style.left = pos(threshold);
+  // the meter jumps up with the sound and falls back smoothly
+  const target = started ? levelDb : -100;
+  shownDb = target > shownDb ? shownDb + (target - shownDb) * 0.5 : Math.max(target, shownDb - 0.6);
+  $('level').style.width = pos(shownDb);
+  $('level').classList.toggle('loud', state === 'hearing' || (state === 'listening' && shownDb > threshold));
+  if (S.auto && document.activeElement !== $('threshold')) $('threshold').value = threshold;
 
   const showLive = state === 'hearing' && liveBars.length > 0;
   if ($('live').hidden === showLive) { $('live').hidden = !showLive; if (showLive) $('talk').scrollTop = $('talk').scrollHeight; }

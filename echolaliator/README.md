@@ -134,7 +134,7 @@ recordings back.
 
 **The turn.** It listens, then answers, and ignores the microphone while it
 plays. When a phrase ends and the recogniser heard words, it waits for them
-(up to 1.8 s), sends them to the model with the current patch, the last few
+(up to 1.2 s), sends them to the model with the current patch, the last few
 turns and a summary of the bank, and waits for a new patch or a "no change".
 A phrase with no words is answered straight away. The spoken instruction is
 itself kept as a sound. The states are listed at the top of `speakerphone.js`.
@@ -169,5 +169,21 @@ right function, in the second the right function and values):
 | LFM2.5 350M | 255 MB | 20 of 26 | 14 of 28, with examples in the prompt |
 
 FunctionGemma is meant to be fine-tuned on the functions it will call, and
-that is the likely way to make this dependable: a few thousand made-up
-instructions with the right calls, which `tools.js` already defines.
+that is the likely way to make this dependable. `speakerphone/finetune/` has
+what a run needs: about 9000 made-up spoken instructions with the right
+calls, a hand-written test, the training script, the conversion to the files
+the browser loads, and a notebook for Colab. See its README. The result goes
+on Hugging Face and its name into Settings ("Your fine-tuned FunctionGemma").
+
+**The functions** are listed on the page itself, under "What to say": each
+one with its settings, the values they take and things to say, then how they
+combine and the order they are applied in. That sheet is built from
+`tools.js` (`TOOLS`, `HELP`, `RULES`, `CHAIN`), so it cannot drift from what
+the model is given.
+
+**The listening level** sets itself (`followRoom` in `speakerphone.js`). The
+room's noise is taken to be the quietest tenth of the last three seconds, and
+a sound counts when it is 10 to 18 dB above that, more when the noise is
+uneven. Once a sound is under way it has to stay within 30 dB of its own
+loudest moment. Dragging the mark on the meter sets the level by hand, and a
+checkbox in Settings hands it back.

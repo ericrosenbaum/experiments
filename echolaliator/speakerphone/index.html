@@ -14,6 +14,7 @@
   <h1>Echolaliator <span>speakerphone</span></h1>
   <span id="state" class="state off" role="status">Off</span>
   <span class="spacer"></span>
+  <button id="help" class="quiet" aria-haspopup="dialog">What to say</button>
   <button id="menu" class="quiet" aria-haspopup="dialog">Settings</button>
 </header>
 
@@ -32,8 +33,9 @@
 
 <footer class="dock">
   <button id="mic" class="mic" aria-pressed="false"><i></i><span id="micLabel">Start</span></button>
-  <div class="meter" title="Microphone level. The mark is how loud a sound must be to count; it sets itself from the room.">
-    <div id="level"></div><div id="mark"></div>
+  <div class="meter" title="Microphone level. The mark is how loud a sound must be to count. It sets itself from the room; drag it to set it yourself.">
+    <div id="level"></div>
+    <input id="threshold" type="range" min="-70" max="-10" step="1" aria-label="Listening level: sound louder than this counts as you">
   </div>
 </footer>
 
@@ -56,6 +58,8 @@
     <h3>Understanding you</h3>
     <label class="text"><span>What turns your words into a way of answering</span><select id="model"></select></label>
     <p class="small">On-device model: <span id="localStatus">not loaded yet</span>. The on-device models are small. They can pick from a dozen simple moves (which sounds, effects, pitch, speed, chop, chord, melody, beat) and are often wrong. A Claude model can combine every building block freely, but your words go to Anthropic. With no model, or while one loads, it knows these words: <span id="keywords"></span>.</p>
+    <label class="text" id="tunedField" hidden><span>Hugging Face repository of your fine-tuned model</span>
+      <input id="tunedRepo" type="text" autocomplete="off" spellcheck="false" placeholder="your-name/functiongemma-270m-it-speakerphone-ONNX"></label>
     <label class="text"><span>Anthropic API key, for the Claude models</span>
       <input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…"></label>
     <p class="small">Kept in this browser only and sent only to Anthropic, along with the words you said. Your recordings never leave this tab.</p>
@@ -63,7 +67,8 @@
     <form id="typeForm" class="text"><span>Or type an instruction</span>
       <div class="row"><input id="typed" type="text" autocomplete="off" placeholder="play it backwards, an octave down"><button>Send</button></div></form>
 
-    <h3>Timing</h3>
+    <h3>Listening</h3>
+    <label class="check"><input id="auto" type="checkbox"><span>Set the listening level by itself<span class="small">It measures the room and counts anything clearly louder. Dragging the mark on the level meter switches this off and sets the level by hand.</span></span></label>
     <label class="field"><span>It answers after this much silence</span><output id="pauseOut"></output>
       <input id="pause" type="range" min="0.3" max="1.5" step="0.05"></label>
     <p class="small">Longer gives you room to pause in the middle of a sentence. To change how long its answers may be, tell it.</p>
@@ -75,6 +80,30 @@
 
     <h3>The other versions</h3>
     <p><a href="../chat/">Chat</a>: it decides for itself how to answer. <a href="../looper/">Looper</a>: a beat that builds itself from your sounds. <a href="../">The first version</a>.</p>
+  </aside>
+</div>
+
+<div id="guide" hidden>
+  <div id="guideScrim" class="scrim"></div>
+  <aside class="sheet wide" role="dialog" aria-labelledby="guideTitle">
+    <div class="sheet-head"><h2 id="guideTitle">What to say</h2><button id="closeGuide">Close</button></div>
+    <p>Anything you say is read as a possible instruction. What it can do with one depends on what is understanding you (Settings).</p>
+
+    <h3>With an on-device model: twelve functions</h3>
+    <p class="small">The small model hears your words and calls one or more of these. Say it however comes naturally; the names are only what happens underneath, and they appear in the “Now” strip as they take effect.</p>
+    <div id="guideFns"></div>
+
+    <h3>How they combine</h3>
+    <ul id="guideRules"></ul>
+    <p class="small">Whatever order you ask in, things happen in this order:</p>
+    <ol id="guideChain"></ol>
+
+    <h3>With a Claude model: the whole patch language</h3>
+    <p class="small">A Claude model is not limited to the twelve functions. It writes a patch out of every building block below, in any order and nested any way, including random choices and its own per-sample formulas. Ask for anything a musician or a studio engineer would say.</p>
+    <details><summary>Every building block</summary><pre id="guideDocs"></pre></details>
+
+    <h3>With no model</h3>
+    <p class="small">Only the plain words listed in Settings.</p>
   </aside>
 </div>
 

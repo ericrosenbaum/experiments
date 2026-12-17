@@ -1,0 +1,273 @@
+[
+ {
+  "type": "function",
+  "function": {
+   "name": "choose_sounds",
+   "description": "Choose which of the recorded sounds are played back.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "which": {
+      "type": "string",
+      "enum": [
+       "newest",
+       "everything",
+       "highest",
+       "lowest",
+       "loudest",
+       "quietest",
+       "longest",
+       "shortest",
+       "random"
+      ],
+      "description": "Which sounds to play."
+     }
+    },
+    "required": [
+     "which"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "add_effect",
+   "description": "Add an audio effect to the playback.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "effect": {
+      "type": "string",
+      "enum": [
+       "reverse",
+       "reverb",
+       "echo",
+       "distortion",
+       "lowpass",
+       "highpass",
+       "chorus",
+       "tremolo",
+       "vibrato",
+       "bitcrush",
+       "robot",
+       "stutter",
+       "tape_stop"
+      ],
+      "description": "The effect. reverse plays backwards. echo is a delay. lowpass makes it muffled, highpass makes it thin. robot is ring modulation."
+     },
+     "amount": {
+      "type": "string",
+      "enum": [
+       "a_little",
+       "medium",
+       "a_lot"
+      ],
+      "description": "How strong the effect is. Leave out for medium."
+     }
+    },
+    "required": [
+     "effect"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "remove_effect",
+   "description": "Take away an audio effect, or another change, that was made before.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "effect": {
+      "type": "string",
+      "description": "The effect to remove, or one of chop, chord, melody, beat, pitch, speed, or \"all\" for every effect."
+     }
+    },
+    "required": [
+     "effect"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "change_pitch",
+   "description": "Make the playback higher or lower in pitch.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "semitones": {
+      "type": "number",
+      "description": "Semitones up (positive) or down (negative). An octave is 12, a fifth is 7."
+     }
+    },
+    "required": [
+     "semitones"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "change_speed",
+   "description": "Make the playback faster or slower.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "factor": {
+      "type": "number",
+      "description": "2 is twice as fast, 0.5 is half speed."
+     }
+    },
+    "required": [
+     "factor"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "chop_up",
+   "description": "Cut the sounds into small pieces and rearrange them.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "order": {
+      "type": "string",
+      "enum": [
+       "shuffled",
+       "backwards",
+       "sorted_by_pitch",
+       "same"
+      ],
+      "description": "How to order the pieces."
+     }
+    },
+    "required": [
+     "order"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "make_chord",
+   "description": "Play the sound as a chord, stacking copies at different pitches.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "quality": {
+      "type": "string",
+      "enum": [
+       "major",
+       "minor",
+       "major7",
+       "minor7",
+       "dom7",
+       "dim",
+       "sus4",
+       "power"
+      ],
+      "description": "The kind of chord."
+     }
+    },
+    "required": [
+     "quality"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "make_melody",
+   "description": "Play the sound as a melody or arpeggio, repeating it at different pitches.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "shape": {
+      "type": "string",
+      "enum": [
+       "up",
+       "down",
+       "up_and_down",
+       "random"
+      ],
+      "description": "The direction of the notes."
+     }
+    },
+    "required": [
+     "shape"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "make_beat",
+   "description": "Turn the sounds into a rhythmic drum pattern or loop.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "bpm": {
+      "type": "number",
+      "description": "Tempo in beats per minute, e.g. 120."
+     }
+    },
+    "required": [
+     "bpm"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "set_answer_length",
+   "description": "Set the longest that an answer may be.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "seconds": {
+      "type": "number",
+      "description": "Maximum length in seconds."
+     }
+    },
+    "required": [
+     "seconds"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "reset",
+   "description": "Go back to normal: plain playback with no effects.",
+   "parameters": {
+    "type": "object",
+    "properties": {},
+    "required": []
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "undo",
+   "description": "Undo the last change and go back to how it was before.",
+   "parameters": {
+    "type": "object",
+    "properties": {},
+    "required": []
+   }
+  }
+ }
+]
