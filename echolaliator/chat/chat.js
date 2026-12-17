@@ -170,8 +170,16 @@ const MOVES = {
       const c = cast[Math.min(cast.length - 1, Math.floor((order.indexOf(h) / hits.length) * cast.length))];
       events.push({ phrase: c.phrase, at, offset: c.t, dur: Math.min(c.dur, 0.7), gain: c.gain * (0.45 + 0.55 * (h.peak / top)), rate: 1 });
     }
+    // Loop it: one time round is your rhythm plus the gap that would lead back
+    // to its start (a whole number of beats if there is a beat to go by).
+    // Short rhythms go round more often.
+    const ats = events.map((e) => e.at), gaps = ats.slice(1).map((t, i) => t - ats[i]);
+    let cycle = ats[ats.length - 1] + median(gaps);
+    if (S.lock && pulse.grid) cycle = Math.max(1, Math.ceil(cycle / pulse.grid.beat - 0.05)) * pulse.grid.beat;
+    const times = cycle < 1 ? 8 : cycle < 2.5 ? 4 : 2, one = events.slice();
+    for (let k = 1; k < times; k++) for (const e of one) events.push({ ...e, at: e.at + k * cycle });
     const last = events[events.length - 1];
-    return { label: 'Your rhythm, its sounds', why: `Your rhythm (${hits.length} hits), played back with ${cast.length === 1 ? 'an older sound' : cast.length + ' older sounds'}.`,
+    return { label: 'Your rhythm, its sounds', why: `Your rhythm (${hits.length} hits), played ${times} times round with ${cast.length === 1 ? 'an older sound' : cast.length + ' older sounds'}.`,
       main: cast[0].phrase, total: last.at + last.dur, anchor: 0.004, events };
   },
 
