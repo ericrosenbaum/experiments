@@ -20,13 +20,13 @@
 <main>
   <section id="hero" class="hero">
     <h2>Put on headphones. Make a sound.</h2>
-    <p>Every sound you make is kept, cut into notes, and worked into a beat that starts on your first sound and never stops. Keep adding sounds while it plays: each new one is given a part and you hear it within a beat. Sing a note and it will find a key, build chords and a bass line from it; sing a tune and it may hand that tune to another sound.</p>
+    <p>Every sound you make is kept, cut into notes, and worked into a beat that starts on your first sound and never stops. Keep adding sounds: while it plays it leaves silences for you and listens only in them, and each new sound is given a part straight away. Sing a note and it will find a key, build chords and a bass line from it; sing a tune and it may hand that tune to another sound.</p>
     <button id="heroStart" class="primary big">Start listening</button>
     <p id="heroWait" class="waiting" hidden>Listening. Clap, tap, sing or say something.</p>
     <p class="small">It will ask to use your microphone. Sounds stay in this tab. Without headphones it would record its own beat.</p>
   </section>
 
-  <section class="strip" aria-label="Microphone and transport">
+  <section id="strip" class="strip" data-state="off" aria-label="Microphone and transport">
     <button id="mic" class="mic" aria-pressed="false"><i></i><span id="micLabel">Mic is off</span></button>
     <div class="meter" title="Drag the line: sound louder than it is kept">
       <div id="level"></div>
@@ -71,16 +71,19 @@
       <span class="lab">Right now</span>
       <div class="acts">
         <button id="change">Change something</button>
-        <button id="fill">Fill</button>
         <button id="newBeat">New beat</button>
       </div>
+    </div>
+    <div class="choice">
+      <span class="lab">Events</span>
+      <div id="events" class="acts"></div>
     </div>
     <div id="choices"></div>
     <div class="choice">
       <span class="lab">What it may do</span>
       <div id="switches" class="acts"></div>
     </div>
-    <p class="small">On the grid: tap a row's name to switch it off, tap a step to add or remove a hit, tap the dice to give that row a new sound and pattern. Yellow outlines are one-off hits, yellow dots are pitch bends.</p>
+    <p class="small">On the grid: tap a row's name to switch it off, tap a step to add or remove a hit, tap the dice to give that row a new sound and pattern. Yellow outlines are one-off hits, yellow dots are pitch bends. Events start on the next loop; a green box marks a silence left for you to fill. With “Listen only in the gaps” on, it records only in those silences and when stopped; a recording is never longer than one loop.</p>
     <button id="clear" class="danger">Throw everything away</button>
   </section>
 </main>

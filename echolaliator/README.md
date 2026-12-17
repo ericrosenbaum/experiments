@@ -59,8 +59,8 @@ Both are built from the pieces in `shared/` plus `analysis.js` and (chat only) `
 | `shared/phrase.js` | a recording plus its measurements, its `cuts` (one per note, tightened to the attack) and its `tune` |
 | `chat/chat.js` | the moves (`MOVES`), the rule that picks one (`choose`), playback, the conversation |
 | `chat/pulse.js` | finding a beat in your onsets (`fitGrid`, `Pulse`) and measuring the round trip (`findLag`) |
-| `looper/pattern.js` | pattern generators: drums, bass, chords, melodies, sung tunes laid on the grid |
-| `looper/looper.js` | casting sounds to parts, the scheduler, changes over time, the bank and the grid |
+| `looper/pattern.js` | pattern generators: drums, bass, chords, melodies, sung tunes laid on the grid, fills and solos |
+| `looper/looper.js` | casting sounds to parts, the scheduler, changes over time, events, the bank and the grid |
 
 **Answering on the beat (chat).** Microphone chunks carry audio-clock times, so
 your onsets and its playback are on one timeline. They are offset by the round
@@ -75,3 +75,32 @@ occasional "By ear" answer, and only if it is quick enough on the device.
 about a tenth of a second before it sounds, so a part recast to a new sound
 changes on this pass of the loop. If that part has nothing written in the next
 few steps, one extra hit is dropped in.
+
+**Events (looper).** On top of the small changes, the looper plays events: it
+picks them itself ("Events by itself") and each has a button. One runs at a
+time. An event is a list of things to do at given steps plus the set of parts
+that are silent meanwhile (`begin`, `at` and `EVENTS` in `looper.js`).
+
+| Event | What happens |
+|---|---|
+| Breakdown | down to one or two parts (often the kick, or kick and snare) for a couple of loops, then one part back per loop |
+| Drop out | one or two parts sit out for two to four loops |
+| Bridge | two or four loops of an earlier, quite different loop it remembers, then straight back to where it was |
+| Big fill | at the end of a loop two parts play something fast together and the rest stop; by default every second loop |
+| Solo break | the melody improvises for a few loops, alone or over one drum: runs, arpeggios, silences, stretches outside the key |
+| Stop-time | the end of the loop is left silent for you: the last beat, or a hit and then two beats or a bar of silence |
+
+A sound recorded during a breakdown or drop-out brings its part straight back in.
+
+**When it listens (looper).** With "Listen only in the gaps" on (the default),
+the microphone is ignored while the loop is sounding. It records when the loop
+is stopped and in the silences stop-time leaves, which come round every few
+loops ("Gap for you"). The microphone button is green while it is taking in
+sound and amber while it waits. A recording is never longer than one loop.
+
+**Cutting a recording up (looper).** `makePhrase(..., { fine: true })` cuts at
+every attack, every rise in level and every change of note, and breaks long
+stretches into pieces. A part keeps up to four pieces: drums play their quiet
+hits with the others, bass and melody play each note with the piece nearest
+in pitch, and an unpitched melody takes its pieces in turn. Chords need a
+piece with a held note in it and play a little of what surrounds that note.

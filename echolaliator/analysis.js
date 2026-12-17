@@ -284,6 +284,7 @@ export function analyze(x, sr) {
     medPitch, startPitch, endPitch, pitchRange, key,
     bpm: pulse.bpm, period: pulse.period, regularity: pulse.regularity,
     vec, tags: describe(vec), bars, slices, track,
+    frames: { hop: HOP / sr, energy: frameE, cents, flats }, // per-frame measurements, for slicing more finely
   };
 }
 
