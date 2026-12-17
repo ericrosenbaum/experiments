@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Echolaliator speakerphone</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/base.css">
+<link rel="stylesheet" href="speakerphone.css">
+</head>
+<body>
+<header class="top">
+  <h1>Echolaliator <span>speakerphone</span></h1>
+  <span id="state" class="state off" role="status">Off</span>
+  <span class="spacer"></span>
+  <button id="menu" class="quiet" aria-haspopup="dialog">Settings</button>
+</header>
+
+<main id="talk">
+  <div id="turns" class="turns"></div>
+  <div id="live" class="turn you" hidden>
+    <div class="bubble live"><div id="liveWave" class="wave"></div></div>
+    <p id="liveWords" class="note"></p>
+  </div>
+</main>
+
+<section class="now" aria-label="How it is answering now">
+  <p><b>Now</b> <span id="nowText"></span> <span id="nowMax" class="meta"></span></p>
+  <div id="nowSteps" class="chips"></div>
+</section>
+
+<footer class="dock">
+  <button id="mic" class="mic" aria-pressed="false"><i></i><span id="micLabel">Start</span></button>
+  <div class="meter" title="Microphone level. The mark is how loud a sound must be to count; it sets itself from the room.">
+    <div id="level"></div><div id="mark"></div>
+  </div>
+</footer>
+
+<div id="intro">
+  <div class="scrim"></div>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="introTitle">
+    <h2 id="introTitle">Make a sound and it plays you back.</h2>
+    <p>Then tell it, out loud, how to change what it plays: <q>play everything backwards</q>, <q>put some reverb on it</q>, <q>chop it into tiny pieces</q>, <q>make a chord out of my highest notes</q>. It keeps doing that until you tell it something else.</p>
+    <button id="introStart" class="primary big">Start</button>
+    <p id="introKey" class="small"></p>
+    <p class="small">It will ask to use your microphone. It listens, then answers, and does not listen while it plays. Stop pauses both.</p>
+  </div>
+</div>
+
+<div id="sheet" hidden>
+  <div id="scrim" class="scrim"></div>
+  <aside class="sheet" role="dialog" aria-labelledby="sheetTitle">
+    <div class="sheet-head"><h2 id="sheetTitle">Settings</h2><button id="closeSheet">Close</button></div>
+
+    <h3>Understanding you</h3>
+    <label class="text"><span>Anthropic API key</span>
+      <input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…"></label>
+    <p class="small">A Claude model turns what you say into a new way of answering. The key is kept in this browser only and is sent only to Anthropic, along with the words you said. Your recordings never leave this tab. Without a key it understands a few plain words: <span id="keywords"></span>.</p>
+    <label class="text"><span>Model</span><select id="model"></select></label>
+    <p class="small">Speech recognition: <span id="earsStatus">not started</span>.</p>
+    <form id="typeForm" class="text"><span>Or type an instruction</span>
+      <div class="row"><input id="typed" type="text" autocomplete="off" placeholder="play it backwards, an octave down"><button>Send</button></div></form>
+
+    <h3>Timing</h3>
+    <label class="field"><span>It answers after this much silence</span><output id="pauseOut"></output>
+      <input id="pause" type="range" min="0.3" max="1.5" step="0.05"></label>
+    <p class="small">Longer gives you room to pause in the middle of a sentence. To change how long its answers may be, tell it.</p>
+
+    <h3>Sound bank</h3>
+    <p class="small"><span id="bankInfo">Nothing kept yet</span>.</p>
+    <div class="row"><button id="export">Save to a file</button><button id="import">Load a file</button><input id="importFile" type="file" accept="application/json,.json" hidden></div>
+    <p><button id="clear" class="danger">Forget everything</button></p>
+
+    <h3>The other versions</h3>
+    <p><a href="../chat/">Chat</a>: it decides for itself how to answer. <a href="../looper/">Looper</a>: a beat that builds itself from your sounds. <a href="../">The first version</a>.</p>
+  </aside>
+</div>
+
+<script type="module" src="speakerphone.js"></script>
+</body>
+</html>
