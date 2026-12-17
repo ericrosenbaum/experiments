@@ -35,10 +35,13 @@ const SWITCHES = [
   { key: 'lead', label: 'Melody' },
   { key: 'bends', label: 'Pitch bends' },
   { key: 'borrow', label: 'Borrow tunes I sing' },
-  { key: 'mixed', label: 'Mix sounds in chords' },
 ];
-const DEFAULTS = { threshold: -38, bpm: 96, density: 1, dynamics: 2, swing: 0, evolve: 2, scale: 0, bars: 1, bass: true, chord: true, lead: true, bends: true, borrow: true, mixed: true };
+const DEFAULTS = { threshold: -38, bpm: 96, density: 1, dynamics: 2, swing: 0, evolve: 2, scale: 0, bars: 1, bass: true, chord: true, lead: true, bends: true, borrow: true };
 const STORE = 'echolaliator-looper-v1';
+// A chord is one sound layered at several pitches, so that sound has to be a
+// steady, clearly pitched, held note: at least a quarter of a second, pitched
+// nearly throughout, and not wandering.
+const chordable = (c) => !!c.held && c.held.dur >= 0.25 && c.held.solid >= 0.9 && c.held.wobble <= 0.35;
 const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem(STORE) || '{}'));
 const save = () => localStorage.setItem(STORE, JSON.stringify(S));
 const SWING = [0, 0.16, 0.33]; // how late the off sixteenths are, in steps
@@ -70,6 +73,7 @@ function say(text) {
   while ($('news').children.length > 3) $('news').lastChild.remove();
 }
 const num = (p) => 'sound ' + p.id;
+const NO_CHORD = 'No chords yet: they need one steady, clearly pitched note held for a quarter of a second or more.';
 const the = (t, verb = true) => `the ${t.name.toLowerCase()}${verb ? (t.id === 'chord' ? ' are' : ' is') : ''}`;
 
 // ---------- casting: which sound plays which part ----------
@@ -81,21 +85,21 @@ function ranked(role, cuts) {
     hat: (c) => -c.centroid,
     snare: (c) => -c.flat,
     bass: (c) => (c.pitch != null ? c.pitch : 200 + c.centroid / 100),
-    chord: (c) => (c.held ? -c.held.dur : c.pitch != null ? 1 : 2),
+    chord: (c) => -c.held.dur, // only ever given held notes; longest first
     lead: (c) => (c.pitch != null ? -Math.min(c.dur, 0.5) : 2),
   }[role];
   return [...cuts].sort((a, b) => score(a) - score(b));
 }
 function cast(t, from = pool(), fresh = false) {
+  if (t.id === 'chord') {
+    from = from.filter(chordable);
+    if (!from.length && !t.sounds.every(chordable)) t.sounds = []; // nothing fit for chords: they wait
+  }
   if (!from.length) return;
   let r = ranked(t.id, from);
   if (fresh && r.length > 1) r = r.filter((c) => c !== t.sounds[0]);
   const top = r.slice(0, Math.max(1, Math.ceil(r.length / 4)));
   t.sounds = [any(top)];
-  if (t.id === 'chord' && S.mixed) { // other held notes to mix into the chord
-    const more = pool().filter((c) => c.held && c.phrase !== t.sounds[0].phrase);
-    while (more.length && t.sounds.length < 3) t.sounds.push(more.splice(Math.floor(Math.random() * more.length), 1)[0]);
-  }
   t.flash = performance.now();
   tuneDrums();
 }
@@ -153,8 +157,9 @@ function integrate(p) {
   const pitched = p.cuts.filter((c) => c.pitch != null);
   if (fits.length || !pitched.length) give(fits.length ? any(fits) : any([T.snare, T.hat, T.kick]));
   if (pitched.length) {
-    const parts = [T.lead, T.chord, T.bass].filter(enabled);
-    const want = p.cuts.some((c) => c.held) && S.chord && chance(0.5) ? T.chord : parts.length ? any(parts) : null;
+    const parts = [T.lead, T.bass, ...(p.cuts.some(chordable) ? [T.chord] : [])].filter(enabled);
+    // chords waiting for a sound get the first one that will do
+    const want = parts.includes(T.chord) && (!T.chord.sounds.length || chance(0.4)) ? T.chord : parts.length ? any(parts) : null;
     if (want) give(want);
   }
   let extra = '';
@@ -183,7 +188,7 @@ function soon(t) {
 const CHANGES = [
   { w: 3, name: 'drums', run() { const t = any([T.kick, T.snare, T.hat]); write(t); return `New ${t.name.toLowerCase()} pattern.`; } },
   { w: 3, name: 'recast', ok: () => pool().length > 2, run() {
-    const t = any(TRACKS.filter(enabled)), was = t.sounds[0];
+    const t = any(TRACKS.filter((x) => enabled(x) && x.sounds.length)), was = t.sounds[0];
     cast(t, pool(), true);
     return t.sounds[0] === was ? null : `T${the(t).slice(1)} now ${num(t.sounds[0].phrase)}.`;
   } },
@@ -279,17 +284,17 @@ function sound(t, cell, when) {
   }
   const degs = t.id === 'chord' ? cell.degs : [cell.deg];
   degs.forEach((deg, i) => {
-    const c = cell.cut || t.sounds[i % t.sounds.length];
+    const c = t.id === 'chord' ? t.sounds[0] : cell.cut || t.sounds[0]; // a chord is always one sound, layered
     // an unpitched sound is treated as if it were the key note
     const own = c.pitch != null ? c.pitch : keyMidi(60);
     let target = keyMidi(own) + G.degToSemis(scale(), deg);
     if (t.id === 'bass') target -= own > 52 ? 12 : 0;
     if (t.id === 'chord') while (target - own > 9) target -= 12; // keep chords close to the sound's own pitch
     const rate = Math.max(0.25, Math.min(4, 2 ** ((target - own) / 12)));
-    const from = t.id === 'chord' && c.held ? c.held.t : c.t;
+    const from = t.id === 'chord' ? c.held.t : c.t, end = t.id === 'chord' ? c.held.t + c.held.dur : c.t + c.dur;
     io.play({
       buffer: c.phrase.buffer, when, offset: from, rate,
-      dur: Math.min((c.t + c.dur - from) / rate, cell.len * sd * (t.id === 'chord' ? 1.6 : 1.05)),
+      dur: Math.min((end - from) / rate, cell.len * sd * (t.id === 'chord' ? 1.6 : 1.05)),
       gain: c.gain * cell.v ** 1.6 * (t.id === 'chord' ? 0.4 : t.id === 'bass' ? 0.9 : 0.75),
       scoop: S.bends ? cell.scoop : 0, fall: S.bends ? cell.fall : 0,
     });
@@ -328,7 +333,7 @@ function remove(p, quiet) {
   bank.splice(bank.indexOf(p), 1);
   if (selected === p) selected = null;
   if (!bank.length) { stop(); for (const t of TRACKS) { t.sounds = []; t.cells = []; } keyPc = null; renderKey(); $('hero').hidden = false; }
-  else for (const t of TRACKS) if (t.sounds.some((c) => c.phrase === p)) cast(t);
+  else for (const t of TRACKS) if (t.sounds.some((c) => c.phrase === p)) { t.sounds = []; cast(t); }
   if (!quiet) renderBank();
 }
 
@@ -369,6 +374,7 @@ function renderBank() {
   $('roles').replaceChildren(...TRACKS.map((t) => {
     const on = t.sounds.some((c) => c.phrase === p), b = el('button', on ? 'on' : '', t.name);
     b.setAttribute('aria-pressed', on);
+    if (t.id === 'chord' && !p.cuts.some(chordable)) { b.disabled = true; b.title = 'Chords need a steady held note'; }
     b.onclick = () => { cast(t, p.cuts); soon(t); say(`You made sound ${p.id} the ${t.name.toLowerCase()}.`); renderBank(); };
     return b;
   }));
@@ -412,10 +418,12 @@ function draw() {
     g.font = '600 12px Inter, system-ui, sans-serif';
     g.fillStyle = now - t.flash < 1200 ? '#FFD479' : '#C9D0DD';
     g.textAlign = 'left';
-    g.fillText(t.name, 0, y + h / 2 - (t.sounds.length ? 6 : 0));
+    g.fillText(t.name, 0, y + h / 2 - 6);
     t.sounds.forEach((c, i) => { g.fillStyle = hue(c.phrase); g.fillRect(i * 13, y + h / 2 + 4, 10, 6); });
-    if (off) { g.fillStyle = '#8E97A8'; g.font = '11px Inter, system-ui, sans-serif'; g.fillText('off', t.sounds.length * 13 + 2, y + h / 2 + 7); }
-    g.globalAlpha = off ? 0.25 : resting ? 0.4 : 1;
+    g.fillStyle = '#8E97A8'; g.font = '11px Inter, system-ui, sans-serif';
+    if (off) g.fillText('off', t.sounds.length * 13 + 2, y + h / 2 + 7);
+    else if (!t.sounds.length && bank.length) { g.fillText('hold a', 0, y + h / 2 + 8); g.fillText('note', 0, y + h / 2 + 20); }
+    g.globalAlpha = off || !t.sounds.length ? 0.25 : resting ? 0.4 : 1;
     // cells
     const all = t.cells.map((c, s) => [s, c]).filter((x) => x[1]);
     for (const [n, c] of t.once) if (n >= abs && n - (abs - col) < steps && n - (abs - col) >= 0) all.push([n % steps, c, true]);
@@ -458,7 +466,7 @@ grid.addEventListener('click', (e) => {
     if (t.drum) t.mute = !t.mute; else { S[t.id] = !S[t.id]; save(); renderControls(); }
   } else if (x > layout.w - DICE) {
     cast(t, pool(), true); write(t); soon(t);
-    say(`You re-rolled the ${t.name.toLowerCase()}: now ${num(t.sounds[0].phrase)}, with a new pattern.`);
+    say(t.sounds.length ? `You re-rolled the ${t.name.toLowerCase()}: now ${num(t.sounds[0].phrase)}, with a new pattern.` : NO_CHORD);
     renderBank();
   } else {
     const s = Math.max(0, Math.min(steps - 1, Math.floor((x - layout.x0) / layout.cw)));
@@ -495,7 +503,6 @@ function renderControls() {
     b.setAttribute('aria-pressed', S[s.key]);
     b.onclick = () => {
       S[s.key] = !S[s.key]; save();
-      if (s.key === 'mixed' && bank.length) cast(T.chord);
       if (s.key === 'bends' && S.bends && bank.length) write(T.lead);
       if (T[s.key] && S[s.key]) soon(T[s.key]);
       renderControls();
