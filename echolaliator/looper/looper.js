@@ -507,7 +507,10 @@ function sample(asked) {
 function stopTime(asked) {
   const act = TRACKS.filter(live);
   if (!act.length) return 'Nothing is playing to stop.';
-  const kind = any(speaker() ? ['beat', 'hit', 'hit', 'bar', 'bar'] : ['beat', 'beat', 'hit', 'hit', 'hit', 'bar']), span = { beat: 4, hit: 8, bar: 16 }[kind], loops = chance(0.4) ? 2 : 1;
+  // the gaps it leaves by itself are never the short one, and never under a second and a half
+  let kind = any(!asked ? ['hit', 'bar', 'bar'] : speaker() ? ['beat', 'hit', 'hit', 'bar', 'bar'] : ['beat', 'beat', 'hit', 'hit', 'hit', 'bar']);
+  if (!asked && 8 * stepDur() < 1.5) kind = 'bar';
+  const span = { beat: 4, hit: 8, bar: 16 }[kind], loops = chance(0.4) ? 2 : 1;
   let from = Math.floor(nextStep / steps) * steps + steps - span;
   while (from <= nextStep) from += steps;
   const gaps = Array.from({ length: loops }, (_, i) => ({ from: from + i * steps, to: from + i * steps + span }));
@@ -726,7 +729,9 @@ function onChunk(chunk, t) {
   else if (seg.active && hearing && t <= hearing.t1 + 0.15) seg.feed(chunk, levelDb, t); // a moment to finish
   else if (seg.active) seg.finish(); // the band is back: whatever was being recorded ends here
   else seg.pre.length = 0;
-  if (manual && !seg.active && t > manual.t0 + 6) record(false); // nothing came
+  if (manual) { // Record lets go by itself when a sound ends (see onPhrase); also if nothing comes, or after a while whatever happens
+    if ((!seg.active && t > manual.t0 + 5) || t > manual.t0 + Math.max(6, loopDur() + 2)) record(false);
+  }
 }
 // Record now. While the loop is playing it goes silent (it keeps time) until the recording is done.
 async function record(on) {
@@ -773,6 +778,7 @@ function renderMode() {
 // what has been recorded is kept and the next sound is added to it.
 let first = null, firstTimer = 0;
 function onPhrase(samples) {
+  if (manual) record(false);
   if (bank.length) { take(samples); return; }
   clearTimeout(firstTimer);
   if (first) { const all = new Float32Array(first.length + samples.length); all.set(first); all.set(samples, first.length); samples = all; }
@@ -795,7 +801,6 @@ function take(samples) {
   if (bank.length > 24) remove(bank.find((x) => x !== p && !TRACKS.some((t) => t.sounds.some((c) => c.phrase === x))) || bank[0], true);
   // one that ran the whole length without a pause was the room, not you: listen less easily
   if (!speaker() && !manual && samples.length / io.sr >= loopDur() - 0.15 && lowest < 0) floorDb = Math.max(floorDb, lowest - 3);
-  if (manual) record(false);
   integrate(p); // a new sound is heard straight away; every other change waits for the loop to come round
   renderBank();
   renderTransport();
@@ -1071,7 +1076,7 @@ function renderPanel(open) {
   const hint = bank.length || !listening ? '' : first || (seg && seg.active) ? 'Keep going' : 'Make some sounds';
   if ($('hint').textContent !== hint) $('hint').textContent = hint;
   // record: blinking when a gap is on its way, lit while it is taking sound in
-  const rec = $('rec'), taking = !!manual || open, hot = !!manual || (!!seg && seg.active);
+  const rec = $('rec'), hot = !!manual || (!!seg && seg.active), taking = hot || (open && playing && speaker());
   rec.classList.toggle('on', taking);
   rec.classList.toggle('hot', hot);
   rec.classList.toggle('next', !taking && playing && !!ev && ev.name === 'stoptime' && !!ev.gap);
