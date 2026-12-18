@@ -92,11 +92,19 @@ that are silent meanwhile (`begin`, `at` and `EVENTS` in `looper.js`).
 
 A sound recorded during a breakdown or drop-out brings its part straight back in.
 
-**When it listens (looper).** With "Listen only in the gaps" on (the default),
-the microphone is ignored while the loop is sounding. It records when the loop
-is stopped and in the silences stop-time leaves, which come round every few
-loops ("Gap for you"). The microphone button is green while it is taking in
-sound and amber while it waits. A recording is never longer than one loop.
+**When it listens (looper).** There are two ways of working, chosen at the
+start and under "Listening through":
+
+- **Speaker.** The loop plays out loud, so it records only while it is silent:
+  when stopped, in the silences stop-time leaves ("Gap for you"), and when you
+  press Record, which silences the loop (it keeps time) until the recording is
+  done.
+- **Headphones.** It records whenever you make a sound.
+
+There is no fixed threshold: it follows the level of the room and keeps what
+stands out from it. With headphones the line on the meter shows that level
+and can be dragged. A recording is never longer than one loop. A new sound is
+given its part at once; every other change waits for the loop to come round.
 
 **Cutting a recording up (looper).** `makePhrase(..., { fine: true })` cuts at
 every attack, every rise in level and every change of note, and breaks long

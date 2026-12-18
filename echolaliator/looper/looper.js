@@ -4,7 +4,7 @@
 // The loop is six tracks of sixteenth-note cells (see pattern.js). The
 // scheduler reads the cells a moment before each step sounds, so anything
 // written ahead of the playhead is heard on this pass, not the next.
-import { createAudioIO } from '../shared/audio-io.js';
+import { createAudioIO, IOS } from '../shared/audio-io.js';
 import { Segmenter, rmsDb } from '../shared/segmenter.js';
 import { makePhrase, pitchColor } from '../shared/phrase.js';
 import { noteName, NOTE_NAMES } from '../analysis.js';
@@ -38,9 +38,8 @@ const SWITCHES = [
   { key: 'lead', label: 'Melody' },
   { key: 'bends', label: 'Pitch bends' },
   { key: 'borrow', label: 'Borrow tunes I sing' },
-  { key: 'gate', label: 'Listen only in the gaps' },
 ];
-const DEFAULTS = { threshold: -38, bpm: 96, density: 1, dynamics: 2, swing: 0, evolve: 2, events: 1, fills: 2, gaps: 2, gate: true, scale: 0, bars: 1, bass: true, chord: true, lead: true, bends: true, borrow: true };
+const DEFAULTS = { mode: 'speaker', margin: 12, bpm: 96, density: 1, dynamics: 2, swing: 0, evolve: 2, events: 1, fills: 2, gaps: 3, scale: 0, bars: 1, bass: true, chord: true, lead: true, bends: true, borrow: true };
 const STORE = 'echolaliator-looper-v1';
 // A chord is one sound layered at several pitches, so that sound has to have
 // a held note in it: a fifth of a second or more, mostly pitched, not
@@ -68,7 +67,7 @@ let playing = false, listening = false, nextStep = 0, nextTime = 0, barCount = 0
 const played = []; // { n, t }: which step sounds when, for drawing the playhead
 let seg = null, levelDb = -100, selected = null;
 
-const io = createAudioIO({ headphones: true, onChunk });
+let io = createAudioIO({ headphones: S.mode === 'headphones', onChunk });
 const scale = () => G.SCALES[Object.keys(G.SCALES)[S.scale]];
 const feel = () => ({ density: S.density, dynamics: S.dynamics });
 const stepDur = () => 60 / S.bpm / 4;
@@ -450,7 +449,7 @@ function solo() {
 function stopTime(asked) {
   const act = TRACKS.filter(live);
   if (!act.length) return 'Nothing is playing to stop.';
-  const kind = any(S.gate ? ['beat', 'hit', 'hit', 'bar', 'bar'] : ['beat', 'beat', 'hit', 'hit', 'hit', 'bar']), span = { beat: 4, hit: 8, bar: 16 }[kind], loops = chance(0.4) ? 2 : 1;
+  const kind = any(speaker() ? ['beat', 'hit', 'hit', 'bar', 'bar'] : ['beat', 'beat', 'hit', 'hit', 'hit', 'bar']), span = { beat: 4, hit: 8, bar: 16 }[kind], loops = chance(0.4) ? 2 : 1;
   let from = Math.floor(nextStep / steps) * steps + steps - span;
   while (from <= nextStep) from += steps;
   const gaps = Array.from({ length: loops }, (_, i) => ({ from: from + i * steps, to: from + i * steps + span }));
@@ -463,7 +462,7 @@ function stopTime(asked) {
     at(gap.from, (e) => {
       e.off = ALL();
       const late = io.roundTripGuess(), sd = stepDur(); // what it plays reaches the microphone's clock this much later
-      hearing = { t0: nextTime + late + (kind === 'beat' ? 0 : 1.5 * sd), t1: nextTime + late + span * sd };
+      hearing = { t0: nextTime + late + 0.1 + (kind === 'beat' ? 0 : 1.5 * sd), t1: nextTime + late + span * sd };
     });
     at(gap.to, (e) => { e.off = new Set(); const next = gaps[i + 1]; if (next) { e.gap = next; e.cutAt = next.from; } });
   });
@@ -589,25 +588,84 @@ function setTempo(bpm) {
 }
 
 // ---------- the microphone ----------
-// While the loop plays it listens only in the silences it leaves (unless
-// "Listen only in the gaps" is off). `hearing` is the silence now or next, in
-// audio-clock time as the microphone sees it.
-let hearing = null;
+// Two ways of working:
+//   speaker     the loop plays out loud, so it records only when the loop is
+//               silent: when stopped, in the gaps stop-time leaves, and when
+//               you press Record (which silences the loop while it records)
+//   headphones  it records at any time
+// Either way a sound is whatever stands out from the room. `floorDb` follows
+// the level of the room while nothing is being recorded; the threshold sits
+// a margin above it. With headphones you can drag that margin.
+const speaker = () => S.mode !== 'headphones';
+let hearing = null; // the gap now or next, in audio-clock time as the microphone sees it
+let manual = null; // recording because Record was pressed: { t0 }
+let floorDb = -60, lowest = 0;
 const loopDur = () => steps * stepDur();
-const openAt = (t) => !playing || !S.gate || (!!hearing && t >= hearing.t0 && t <= hearing.t1);
+const threshold = () => floorDb + (speaker() ? 10 : S.margin);
+const openAt = (t) => (manual ? t >= manual.t0 : !playing || !speaker() || (!!hearing && t >= hearing.t0 && t <= hearing.t1));
 function onChunk(chunk, t) {
   levelDb = rmsDb(chunk);
-  if (openAt(t)) seg.feed(chunk, levelDb, t);
+  const open = openAt(t);
+  if (seg.active) lowest = Math.min(lowest, levelDb);
+  else if (open) { // follow the room: down quickly, up slowly
+    const d = levelDb - floorDb;
+    floorDb = Math.max(-80, Math.min(-22, floorDb + (d < 0 ? d * 0.25 : Math.min(d, (2 * chunk.length) / io.sr))));
+    lowest = 0;
+  }
+  if (open) seg.feed(chunk, levelDb, t);
   else if (seg.active && hearing && t <= hearing.t1 + 0.15) seg.feed(chunk, levelDb, t); // a moment to finish
   else if (seg.active) seg.finish(); // the band is back: whatever was being recorded ends here
   else seg.pre.length = 0;
+  if (manual && !seg.active && t > manual.t0 + 6) record(false); // nothing came
+}
+// Record now. While the loop is playing it goes silent (it keeps time) until the recording is done.
+async function record(on) {
+  if (on) {
+    if (!listening) await listen(true);
+    if (!listening || manual) return;
+    seg.reset();
+    const now = io.ctx.currentTime;
+    manual = { t0: now + (playing ? io.roundTripGuess() + 0.1 : 0) };
+    io.master.gain.setTargetAtTime(0, now, 0.01);
+  } else if (manual) {
+    manual = null;
+    if (seg && seg.active) seg.finish();
+    io.master.gain.setTargetAtTime(1, io.ctx.currentTime, 0.02);
+  }
+  renderTransport();
+}
+function setMode(mode) {
+  if (mode === S.mode) return;
+  if (IOS && io.ctx) { // on iOS where the sound comes out is settled when audio starts
+    if (!confirm('Switching between speaker and headphones here reloads the page, and your sounds are lost. Switch?')) return;
+    S.mode = mode; save(); location.reload();
+    return;
+  }
+  record(false);
+  S.mode = mode; save();
+  if (!io.ctx) io = createAudioIO({ headphones: !speaker(), onChunk });
+  if (seg) seg.reset();
+  renderMode(); renderTransport();
+}
+function renderMode() {
+  $('mode').replaceChildren(...[['speaker', 'Speaker'], ['headphones', 'Headphones']].map(([id, name]) => {
+    const b = el('button', S.mode === id ? 'on' : '', name);
+    b.setAttribute('aria-pressed', S.mode === id);
+    b.onclick = () => setMode(id);
+    return b;
+  }));
+  $('modeHint').textContent = speaker()
+    ? 'It records only when it is silent: when stopped, in the gaps it leaves (the green box), or when you press Record.'
+    : 'It records whenever you make a sound. Drag the line on the meter to make it more or less easily set off.';
 }
 function onPhrase(samples) {
   const p = makePhrase(samples, io.sr, io.ctx, { fine: true });
   bank.push(p);
   if (bank.length > 24) remove(bank.find((x) => x !== p && !TRACKS.some((t) => t.sounds.some((c) => c.phrase === x))) || bank[0], true);
-  if (bank.length === 1) integrate(p);
-  else later(() => { if (bank.includes(p)) { integrate(p); renderBank(); } });
+  // one that ran the whole length without a pause was the room, not you: listen less easily
+  if (!speaker() && !manual && samples.length / io.sr >= loopDur() - 0.15 && lowest < 0) floorDb = Math.max(floorDb, lowest - 3);
+  if (manual) record(false);
+  integrate(p); // a new sound is heard straight away; every other change waits for the loop to come round
   renderBank();
   $('hero').hidden = true;
 }
@@ -615,8 +673,8 @@ async function listen(on) {
   if (on) {
     io.ensure();
     try { await io.openMic(); } catch (err) { say('Could not open the microphone: ' + err.message); return; }
-    if (!seg) seg = new Segmenter(io.sr, () => ({ threshold: S.threshold, pause: 0.3, minDur: 0.06, minLoud: 6, maxDur: loopDur() }), onPhrase);
-  } else { io.closeMic(); if (seg) seg.reset(); levelDb = -100; }
+    if (!seg) seg = new Segmenter(io.sr, () => ({ threshold: threshold(), pause: !speaker() ? 0.3 : manual ? 0.6 : playing ? 5 : 0.5, minDur: 0.06, minLoud: 4, maxDur: loopDur() }), onPhrase);
+  } else { record(false); io.closeMic(); if (seg) seg.reset(); levelDb = -100; }
   listening = on;
   renderTransport();
 }
@@ -850,14 +908,24 @@ function renderTransport() {
   $('mic').setAttribute('aria-pressed', listening);
 
   $('heroStart').hidden = listening;
+  $('rec').hidden = !speaker();
+  $('rec').textContent = manual ? 'Stop recording' : 'Record';
+  $('rec').classList.toggle('on', !!manual);
+  $('rec').setAttribute('aria-pressed', !!manual);
+  $('threshold').hidden = speaker();
   $('heroWait').hidden = !listening;
 }
 function buildUI() {
-  $('heroStart').onclick = () => listen(true);
+  $('heroSpeaker').onclick = () => { setMode('speaker'); listen(true); };
+  $('heroPhones').onclick = () => { setMode('headphones'); listen(true); };
+  $('rec').onclick = () => record(!manual);
+  let dragging = false;
+  $('threshold').addEventListener('pointerdown', () => { dragging = true; });
+  addEventListener('pointerup', () => { dragging = false; });
+  setInterval(() => { if (!dragging) $('threshold').value = threshold(); }, 100); // the line follows the room
   $('mic').onclick = () => listen(!listening);
   $('play').onclick = () => (playing ? stop() : play());
-  $('threshold').value = S.threshold;
-  $('threshold').oninput = (e) => { S.threshold = +e.target.value; save(); };
+  $('threshold').oninput = (e) => { S.margin = Math.max(3, Math.min(45, +e.target.value - floorDb)); save(); };
   $('tempo').oninput = (e) => { tempoTouched = true; setTempo(+e.target.value); };
   $('slower').onclick = () => { tempoTouched = true; setTempo(S.bpm - 4); };
   $('faster').onclick = () => { tempoTouched = true; setTempo(S.bpm + 4); };
@@ -874,24 +942,23 @@ function buildUI() {
   $('clear').onclick = () => { if (confirm('Throw away every sound and the loop?')) { while (bank.length) remove(bank[0], true); renderBank(); $('news').replaceChildren(); } };
   $('pickedPlay').onclick = () => { if (selected && stopped !== selected) audition(selected); renderBank(); };
   $('pickedDelete').onclick = () => { if (selected) { say(`Sound ${selected.id} thrown away.`); remove(selected); } };
-  renderControls(); renderTransport(); renderBank(); renderKey();
+  renderControls(); renderMode(); renderTransport(); renderBank(); renderKey();
 }
 function frame() {
   requestAnimationFrame(frame);
   $('level').style.width = Math.max(0, Math.min(1, (levelDb + 70) / 60)) * 100 + '%';
-  $('level').classList.toggle('loud', levelDb > S.threshold);
+  $('level').classList.toggle('loud', levelDb > threshold());
   $('mic').classList.toggle('hearing', !!seg && seg.active);
   // is it taking in sound right now?
   const now = io.ctx ? io.ctx.currentTime : 0, open = listening && (openAt(now) || (!!seg && seg.active));
   const state = !listening ? 'off' : open ? 'open' : 'shut';
-  if ($('strip').dataset.state !== state) {
-    $('strip').dataset.state = state;
-    $('micLabel').textContent = { off: 'Mic is off', open: playing && S.gate ? 'Listening: go' : 'Listening', shut: 'Waiting for a gap' }[state];
-  }
+  const label = { off: 'Mic is off', open: manual ? 'Recording: go' : playing && speaker() ? 'Listening: go' : 'Listening', shut: 'Waiting for a gap' }[state];
+  $('strip').dataset.state = state;
+  if ($('micLabel').textContent !== label) $('micLabel').textContent = label;
   $('pickedPlay').textContent = heard && heard.p === selected ? 'Stop' : 'Hear it';
   for (const b of $('events').children) b.classList.toggle('on', !!ev && ev.name === b.dataset.id);
   draw();
 }
 buildUI();
 frame();
-window.looper = { bank, S, TRACKS, T, io, change, history, add: onPhrase, events: Object.fromEntries(EVENTS.map((e) => [e.id, e.run])), get ev() { return ev; }, get step() { return nextStep; }, get steps() { return steps; }, get harmony() { return harmony; } }; // for poking at from the console
+window.looper = { bank, S, TRACKS, T, get io() { return io; }, get floor() { return floorDb; }, change, history, add: onPhrase, events: Object.fromEntries(EVENTS.map((e) => [e.id, e.run])), get ev() { return ev; }, get step() { return nextStep; }, get steps() { return steps; }, get harmony() { return harmony; } }; // for poking at from the console
