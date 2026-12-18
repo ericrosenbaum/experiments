@@ -108,6 +108,14 @@
   </section>
 </aside>
 
-<script type="module" src="looper.js"></script>
+<script type="module">
+// The page, its scripts and its styles are published together but cached one by one, so after an
+// update a browser can hold a new page with an old script, and nothing works. Fetch every file
+// afresh before starting, then load the styles again.
+const files = ['looper.js', 'pattern.js', 'looper.css', '../shared/base.css', '../shared/audio-io.js', '../shared/segmenter.js', '../shared/phrase.js', '../shared/tap-worklet.js', '../analysis.js'];
+await Promise.all(files.map((f) => fetch(f, { cache: 'reload' }).catch(() => {})));
+for (const link of document.querySelectorAll('link[rel=stylesheet][href$=".css"]')) link.href = link.getAttribute('href');
+import('./looper.js');
+</script>
 </body>
 </html>
