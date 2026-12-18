@@ -257,19 +257,24 @@ export function genFill(len, ids, h, steps, n) {
 // on other notes, stabs, held notes and silences. Some stretches are played
 // a semitone (or a tritone) outside the key and then land back inside. It
 // ends with a run that arrives on the key note at step `total`, which is the
-// first step after the solo. Returns a Map of step -> cell.
-export function genSolo(total, h, steps, n, bends) {
+// first step after the solo. Returns a Map of step -> cell. `wild` is the
+// crazy one: nearly all fast runs, most of them at double speed, more of it
+// outside the key and hardly a breath. `start` is the step of the loop it
+// starts on.
+export function genSolo(total, h, steps, n, bends, wild = false, start = 0) {
   const out = new Map(), lo = -3, hi = n + 4, home = total - 8;
-  const root = (s) => rootAt(h, s % steps);
+  const root = (s) => rootAt(h, (start + s) % steps);
   const put = (s, cell) => { if (s >= 0 && s < total) out.set(s, cell); };
   const walk = (d, by) => (d + by > hi || d + by < lo ? d - by : d + by);
   const isTone = (d, r) => [0, 2, 4].includes((((d - r) % n) + n) % n);
   let s = 0, deg = toChord(any([2, 4, n]), root(0), n), last = '';
   while (s < home) {
     const left = home - s;
-    const semi = s >= 8 && left > 8 && chance(0.3) ? any([1, 1, -1, 6]) : 0; // this stretch is outside the key
-    let kind = s === 0 ? any(['stabs', 'long', 'sequence']) : any(['run', 'run', 'run', 'arp', 'arp', 'sequence', 'sequence', 'stabs', 'long', 'space', 'space', 'space']);
-    if (kind === last && kind !== 'run') kind = 'run';
+    const semi = s >= 8 && left > 8 && chance(wild ? 0.5 : 0.3) ? any([1, 1, -1, 6]) : 0; // this stretch is outside the key
+    let kind = wild
+      ? (s === 0 ? any(['run', 'sequence']) : any(['run', 'run', 'run', 'run', 'arp', 'arp', 'sequence', 'sequence', 'stabs', 'space']))
+      : (s === 0 ? any(['stabs', 'long', 'sequence']) : any(['run', 'arp', 'arp', 'sequence', 'sequence', 'stabs', 'stabs', 'long', 'long', 'space', 'space', 'space']));
+    if (kind === last) kind = wild ? 'run' : last === 'space' ? 'long' : 'space';
     last = kind;
     if (kind === 'space') { s += any([3, 4, 6]); continue; }
     if (kind === 'long') {
@@ -289,7 +294,8 @@ export function genSolo(total, h, steps, n, bends) {
     if (kind === 'sequence') {
       const shape = any([[0, 1, 2, 0], [0, 2, 1, 3], [0, -1, 1, 0], [0, 2, 4, 2], [0, 1, 2]]), by = any([-1, -1, -2, 1]);
       for (let r = any([2, 3, 3]); r > 0; r--) {
-        shape.forEach((x, i) => put(s + i, { v: i === 0 ? 0.95 : 0.68, len: 1, deg: deg + x, semi }));
+        const twice = wild && chance(0.5);
+        shape.forEach((x, i) => put(s + i, { v: i === 0 ? 0.95 : 0.68, len: 1, deg: deg + x, semi, ...(twice ? { then: { deg: deg + x + (by < 0 ? -1 : 1), v: 0.6 } } : {}) }));
         s += shape.length;
         deg = walk(deg, by);
       }
@@ -297,7 +303,7 @@ export function genSolo(total, h, steps, n, bends) {
       continue;
     }
     // a run up or down the scale, or an arpeggio through the chord notes; sometimes at double speed
-    const len = Math.min(left, any([4, 5, 6, 8, 10])), fast = chance(0.4), at = s;
+    const len = Math.min(left, any(wild ? [6, 8, 10, 12] : [4, 5, 6, 8])), fast = chance(wild ? 0.8 : 0.1), at = s;
     let dir = deg > n ? -1 : deg < 2 ? 1 : any([-1, 1]);
     const step = (d) => {
       if (d + dir > hi || d + dir < lo) dir = -dir;

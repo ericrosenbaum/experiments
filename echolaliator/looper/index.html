@@ -10,37 +10,31 @@
 <link rel="stylesheet" href="looper.css">
 </head>
 <body>
-<main class="panel">
-  <header class="top">
-    <h1>Echolaliator <span>looper</span></h1>
-    <span class="spacer"></span>
+<main class="panel idle" id="panel">
+  <button id="play" class="jump" data-state="off" aria-label="Play" disabled>
+    <svg aria-hidden="true" viewBox="0 0 216 216"><circle class="track" cx="108" cy="108" r="102"/><circle id="micRing" class="ring" cx="108" cy="108" r="102" stroke-dasharray="0 641" transform="rotate(-90 108 108)"/><circle class="face" cx="108" cy="108" r="88"/><path class="go" d="M90 72 L150 108 L90 144 Z"/><path class="halt" d="M82 74 h20 v68 h-20 Z M114 74 h20 v68 h-20 Z"/></svg>
+  </button>
+
+  <div id="outBars" class="bars" role="img" aria-label="How loud the loop is"></div>
+  <p id="hint" class="hint" aria-live="polite"></p>
+
+  <div class="pads">
+    <button id="rec" class="pad rec" aria-pressed="false"><i class="led"></i><span>Record</span></button>
+    <div id="events" class="modes" role="group" aria-label="What it is playing. Tap one to switch to it now."></div>
+  </div>
+
+  <div class="foot">
+    <button id="modeToggle" class="flip" role="switch" aria-label="Headphones"><span>Speaker</span><span>Headphones</span></button>
     <button id="openSettings" class="icon" aria-label="Settings">
       <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/><circle class="knob" cx="9" cy="7" r="2.2"/><circle class="knob" cx="15" cy="12" r="2.2"/><circle class="knob" cx="8" cy="17" r="2.2"/></svg>
     </button>
-  </header>
-
-  <div class="state" aria-live="polite">
-    <div id="stateWord" class="word">Ready</div>
-    <p id="stateLine" class="line"></p>
-  </div>
-
-  <button id="jump" class="jump" data-state="off">
-    <svg aria-hidden="true" viewBox="0 0 216 216"><circle class="track" cx="108" cy="108" r="102"/><circle id="micRing" class="ring" cx="108" cy="108" r="102" stroke-dasharray="0 641" transform="rotate(-90 108 108)"/><circle class="face" cx="108" cy="108" r="88"/></svg>
-    <span class="in"><b id="jumpLabel">Start</b><span id="jumpSub"></span></span>
-  </button>
-
-  <div class="out">
-    <span class="lab">Loop</span>
-    <div id="outBars" class="bars" role="img" aria-label="How loud the loop is"></div>
-  </div>
-
-  <div id="events" class="modes" role="group" aria-label="What it is playing. Tap one to hear it next."></div>
-
-  <div class="foot">
-    <button id="play" disabled>Start</button>
-    <button id="modeToggle" aria-label="Listening through"></button>
   </div>
 </main>
+
+<div id="start" class="start">
+  <button id="startBtn">Tap to start</button>
+  <p id="startMsg">It listens straight away. Make a few sounds and they become the band.</p>
+</div>
 
 <div id="scrim" class="scrim" hidden></div>
 <aside id="sheet" class="sheet" aria-label="Settings" hidden>

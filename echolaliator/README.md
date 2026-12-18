@@ -131,9 +131,19 @@ voicing drops a note, turns over, takes the other colour or gains a note,
 and some patterns roll their chords like a strum. The more notes, the quieter
 each one. Voicings and rhythm are rewritten as one of the changes over time.
 
-**The front panel (looper).** The page is a control panel: one word for the
-state and a line under it; a round button that turns the microphone on and
-then jumps in with a recording (its ring is the microphone level); bars for
-the loop's level; a lamp for each thing it can be playing, lit when it is and
-tapped to ask for it next; Pause; and speaker or headphones. The bank, the
-grid and every setting are behind the settings button.
+**The front panel (looper).** The page opens on "Tap to start", which turns
+on the sound and the microphone; it is listening from then on. After that
+there are no words but the pads': a round play/pause button whose ring is the
+microphone level; bars for the loop's level; a wide Record pad; eight pads
+for what it can be playing (groove, breakdown, drop out, bridge, big fill,
+solo break, crazy solo, sample); and the speaker/headphones switch. Each pad
+has a lamp: lit for what is happening now, blinking for what comes next (the
+event it has chosen for the next loop, or a gap on its way, on Record).
+Tapping a pad switches to it at once, not at the next loop. Record lights
+while it is taking sound in; tap it to record now, and it lets go when you
+stop. The bank, the grid and every setting are behind the settings button.
+
+**The first recording (looper).** The first sound is the whole band for a
+while, so it is kept back until it is two seconds long or has three notes in
+it; sounds made meanwhile are joined on. If nothing more comes for five
+seconds it makes do with what it has.
