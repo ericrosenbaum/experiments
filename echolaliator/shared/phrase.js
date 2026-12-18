@@ -86,12 +86,13 @@ function finePoints(samples, sr, a, notes) {
 
 let nextId = 1;
 // fine: cut the recording into as many usable pieces as possible (the looper)
-export function makePhrase(samples, sr, ctx, { fine = false } = {}) {
+// dry: only to look at; it is given no number
+export function makePhrase(samples, sr, ctx, { fine = false, dry = false } = {}) {
   const a = analyze(samples, sr);
   const buffer = ctx.createBuffer(1, samples.length, sr);
   buffer.copyToChannel(samples, 0);
   const notes = notesFromTrack(a.track);
-  const p = { id: nextId++, at: Date.now(), buffer, ...a, notes };
+  const p = { id: dry ? 0 : nextId++, at: Date.now(), buffer, ...a, notes };
 
   let slices = a.slices, starts;
   if (fine) {

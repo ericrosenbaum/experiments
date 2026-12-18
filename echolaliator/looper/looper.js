@@ -12,7 +12,7 @@ import * as G from './pattern.js';
 
 const $ = (id) => document.getElementById(id);
 // An old copy of the page with this newer script (see the note in index.html): load the page again, once.
-if (!$('jump') && !sessionStorage.getItem('looper-reloaded')) { sessionStorage.setItem('looper-reloaded', '1'); location.reload(); }
+if (!$('rec') && !sessionStorage.getItem('looper-reloaded')) { sessionStorage.setItem('looper-reloaded', '1'); location.reload(); }
 const el = (tag, cls, text) => {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
@@ -266,7 +266,7 @@ function change() {
 // whose written pattern is silent meanwhile (`off`). Notes an event adds go
 // into a track's `once`, which always sounds. An event ends when it has no
 // acts left.
-let ev = null, loopCount = 0, idle = 0, lastEvent = '', lastChange = 0;
+let ev = null, planned = null, loopCount = 0, idle = 0, lastEvent = '', lastChange = 0;
 // Parts change only as a loop starts, never in the middle of one: anything
 // that recasts or rewrites a part while it plays waits here for the next loop.
 const queue = [];
@@ -274,6 +274,8 @@ const later = (fn) => { if (playing) queue.push(fn); else fn(); };
 const history = []; // loops as they were, for the bridge to go back to
 const ALL = () => new Set(TRACKS.map((t) => t.id));
 const nextLoop = () => Math.ceil(nextStep / steps) * steps; // the next step a loop starts on (maybe this one)
+// One you ask for starts at once; one it chooses itself starts with a loop. Either way it ends as a loop ends.
+const startAt = (asked) => (asked ? nextStep : nextLoop());
 const listed = (ts) => ts.map((t) => the(t, false)).join(' and ');
 const cap = (text) => text[0].toUpperCase() + text.slice(1);
 const mix = (a) => a.map((x) => [Math.random(), x]).sort((x, y) => x[0] - y[0]).map((x) => x[1]);
@@ -311,7 +313,7 @@ function breakdown(asked) {
     .map((ids) => ids.map((id) => T[id])).filter((b) => b.every(live) && b.length < act.length);
   const base = bases.length ? any(bases) : [any(act)];
   const rest = act.filter((t) => !base.includes(t)).map((t, i) => [i + Math.random() * 2.5, t]).sort((a, b) => a[0] - b[0]).map((x) => x[1]); // roughly drums first
-  const hold = steps === 16 ? any([2, 2, 4]) : 2, B = nextLoop();
+  const hold = steps === 16 ? any([2, 2, 4]) : 2, B = startAt(asked), L = nextLoop();
   begin({ name: 'breakdown', join: true });
   at(B, (e) => {
     e.off = new Set(TRACKS.filter((t) => !base.includes(t)).map((t) => t.id));
@@ -326,7 +328,7 @@ function breakdown(asked) {
       at(nextStep + steps, back);
     } else say(waiting.length ? `Back in: ${the(waiting[0], false)}. Everyone is playing again.` : 'Everyone is playing again.');
   };
-  at(B + hold * steps, back);
+  at(L + hold * steps, back);
 }
 
 // One or two parts sit out for a few loops.
@@ -334,10 +336,10 @@ function dropout(asked) {
   const act = TRACKS.filter(live);
   if (act.length < (asked ? 2 : 3)) return 'Dropping a part out needs more parts playing.';
   const out = mix(act).slice(0, act.length >= 5 ? any([1, 2, 2]) : 1);
-  const loops = any(steps === 16 ? [2, 2, 3, 4] : [2, 2, 3]), B = nextLoop(), s = out.length === 1 && out[0].id !== 'chord';
+  const loops = any(steps === 16 ? [2, 2, 3, 4] : [2, 2, 3]), B = startAt(asked), L = nextLoop(), s = out.length === 1 && out[0].id !== 'chord';
   begin({ name: 'dropout', join: true });
   at(B, (e) => { e.off = new Set(out.map((t) => t.id)); say(`${cap(listed(out))} drop${s ? 's' : ''} out for ${loops} loops.`); });
-  at(B + loops * steps, (e) => { const still = out.filter((t) => e.off.has(t.id)); if (still.length) say(`${cap(listed(still))} ${s ? 'is' : 'are'} back.`); });
+  at(L + loops * steps, (e) => { const still = out.filter((t) => e.off.has(t.id)); if (still.length) say(`${cap(listed(still))} ${s ? 'is' : 'are'} back.`); });
 }
 
 // The loop as it is now, to come back to.
@@ -386,7 +388,7 @@ function earlier() {
 function bridge(asked) {
   const old = earlier();
   if (!asked && (!old || TRACKS.filter(live).length < 4)) return 'Nothing to make a bridge from yet.';
-  const loops = any([2, 2, 4]), B = nextLoop();
+  const loops = any([2, 2, 4]), B = startAt(asked), L = nextLoop();
   begin({ name: 'bridge', late: [], main: null });
   const home = (e) => {
     if (!e.main) return;
@@ -407,7 +409,7 @@ function bridge(asked) {
       say(`Bridge: nothing different enough to go back to yet, so ${loops} loops of something new, then straight back.`);
     }
   });
-  at(B + loops * steps, (e) => { home(e); say('Back from the bridge.'); });
+  at(L + loops * steps, (e) => { home(e); say('Back from the bridge.'); });
 }
 
 // The last beat or two of the loop: a couple of parts play something fast
@@ -415,35 +417,41 @@ function bridge(asked) {
 function bigFill(asked) {
   const act = TRACKS.filter(live);
   if (!act.length) return 'Nothing is playing to fill with.';
-  const len = any(steps === 16 ? [4, 4, 8] : [4, 8, 8]);
-  let end = nextLoop();
-  while (end - len <= nextStep) end += steps; // too late for this pass: end the next one
+  let from, end;
+  if (asked) { from = nextStep; end = Math.ceil((from + 4) / 8) * 8; } // from now to the next half bar
+  else {
+    const n = any(steps === 16 ? [4, 4, 8] : [4, 8, 8]);
+    end = nextLoop();
+    while (end - n <= nextStep) end += steps; // too late for this pass: end the next one
+    from = end - n;
+  }
+  const len = end - from;
   const a = live(T.snare) && chance(0.7) ? T.snare : any(act), others = act.filter((t) => t !== a);
-  const pair = others.length ? [a, any(others)] : [a], from = end - len;
+  const pair = others.length ? [a, any(others)] : [a];
   const parts = G.genFill(len, pair.map((t) => t.id), harmony, steps, scale().length);
   begin({ name: 'fill', cutAt: from, minor: true });
   for (const t of pair) for (const [i, cell] of parts[t.id]) t.once.set(from + i, { ...cell, ev: true });
   at(from, (e) => { e.off = ALL(); });
   at(end, () => {});
-  if (asked) say(`A fill from ${listed(pair)} to end the loop.`);
+  if (asked) say(`A fill from ${listed(pair)}.`);
 }
 
 // The melody improvises for a few loops, alone or over one drum.
-function solo() {
+function solo(asked, wild = false) {
   if (!live(T.lead)) return 'A solo break needs the melody switched on, with a sound to play.';
-  const loops = steps === 16 ? any([2, 4, 4]) : 2, total = loops * steps, B = nextLoop();
+  const loops = steps === 16 ? any([2, 4, 4]) : 2, B = startAt(asked), total = nextLoop() - B + loops * steps;
   // most of the band stays, each part pared down to its bones; now and then the melody is alone
   const band = TRACKS.filter((t) => t !== T.lead && live(t));
   const over = chance(0.12) ? [] : band.filter((t) => chance(0.75));
   if (!over.length && band.length && chance(0.8)) over.push(any(band));
   const thin = pared(over);
-  begin({ name: 'solo' });
-  for (const [o, cell] of G.genSolo(total, harmony, steps, scale().length, S.bends)) T.lead.once.set(B + o, { ...cell, ev: true });
+  begin({ name: wild ? 'wild' : 'solo' });
+  for (const [o, cell] of G.genSolo(total, harmony, steps, scale().length, S.bends, wild, B % steps)) T.lead.once.set(B + o, { ...cell, ev: true });
   at(B, (e) => {
     e.off = ALL();
     e.thin = thin;
     T.lead.flash = performance.now();
-    say(`Solo break: the melody improvises for ${loops} loops, ${over.length ? `over a pared-down ${over.map((t) => t.name.toLowerCase()).join(', ')}` : 'alone'}.`);
+    say(`${wild ? 'Crazy solo: the melody tears about' : 'Solo break: the melody improvises'} for ${loops} loops, ${over.length ? `over a pared-down ${over.map((t) => t.name.toLowerCase()).join(', ')}` : 'alone'}.`);
   });
   at(B + total, () => say('The band is back.'));
 }
@@ -475,8 +483,8 @@ function sample(asked) {
   const long = bank.filter((p) => p.duration >= 0.4);
   const p = asked && selected ? selected : long.sort((a, b) => interest(b) - interest(a))[0];
   if (!p) return 'No sound long enough to feature yet.';
-  const scratch = chance(p.cuts.length >= 2 ? 0.55 : 0.3), B = nextLoop();
-  const total = (scratch ? (steps === 16 ? any([2, 2, 4]) : any([1, 1, 2])) : Math.max(1, Math.ceil((p.duration + 0.05) / loopDur()))) * steps;
+  const scratch = chance(p.cuts.length >= 2 ? 0.55 : 0.3), B = startAt(asked), L = nextLoop();
+  const total = scratch ? L - B + (steps === 16 ? any([1, 2, 2, 4]) : any([1, 1, 2])) * steps : Math.ceil((B + (p.duration + 0.05) / stepDur()) / steps) * steps - B;
   const drums = [T.kick, any([T.hat, T.snare])].filter(live), over = chance(scratch ? 0.7 : 0.4) ? drums : [];
   const shots = new Map();
   if (scratch) for (const g of G.genScratch(total, stepDur(), p.cuts.map((c) => c.t), p.duration)) {
@@ -520,16 +528,19 @@ function stopTime(asked) {
   if (asked || !GAP_LOOPS[S.gaps]) say(`Stop-time: ${what}${loops > 1 ? ', twice' : ''}.`);
 }
 
+const lively = (n) => () => TRACKS.filter(live).length >= n;
 const EVENTS = [
-  { id: 'breakdown', label: 'Breakdown', w: 3, run: breakdown, what: 'Down to one or two parts for a couple of loops, then one part back per loop' },
-  { id: 'dropout', label: 'Drop out', w: 3, run: dropout, what: 'One or two parts sit out for a few loops' },
-  { id: 'bridge', label: 'Bridge', w: 2, run: bridge, what: 'Two or four loops of how it sounded a while ago, then straight back' },
-  { id: 'fill', label: 'Big fill', w: 0, run: bigFill, what: 'Two parts play something fast to end the loop; the rest get out of the way' },
-  { id: 'solo', label: 'Solo break', w: 2, run: solo, what: 'The melody improvises for a few loops, alone or over one drum' },
-  { id: 'sample', label: 'Sample', w: 2, run: sample, what: 'One recording is played as it was, or scratched, while the band stops or thins out' },
-  { id: 'stoptime', label: 'Gap for you', w: 3, run: stopTime, what: 'The end of the loop is left silent for you to fill' },
+  { id: 'breakdown', label: 'Breakdown', w: 3, run: breakdown, ok: lively(3), what: 'Down to one or two parts for a couple of loops, then one part back per loop' },
+  { id: 'dropout', label: 'Drop out', w: 3, run: dropout, ok: lively(3), what: 'One or two parts sit out for a few loops' },
+  { id: 'bridge', label: 'Bridge', w: 2, run: bridge, ok: () => lively(4)() && !!earlier(), what: 'Two or four loops of how it sounded a while ago, then straight back' },
+  { id: 'fill', label: 'Big fill', w: 0, run: bigFill, what: 'Two parts play something fast; the rest get out of the way' },
+  { id: 'solo', label: 'Solo break', w: 2, run: (asked) => solo(asked), ok: () => live(T.lead), what: 'The melody improvises for a few loops over a pared-down band' },
+  { id: 'wild', label: 'Crazy solo', w: 1, run: (asked) => solo(asked, true), ok: () => live(T.lead), what: 'The melody tears about in fast runs for a few loops' },
+  { id: 'sample', label: 'Sample', w: 2, run: sample, ok: () => bank.some((p) => p.duration >= 0.4), what: 'One recording is played as it was, or scratched, while the band stops or thins out' },
 ];
-// As each loop starts: maybe begin an event, or the regular fill.
+// As each loop starts: begin the event that was up next, maybe choose the
+// one to come after this loop (its lamp blinks meanwhile), and the regular
+// gap or fill.
 function onLoop() {
   loopCount++;
   const bars = steps / 16, every = EVOLVE_BARS[S.evolve];
@@ -538,13 +549,13 @@ function onLoop() {
   if (ev) return;
   remember();
   idle++;
-  if (GAP_LOOPS[S.gaps] && loopCount % GAP_LOOPS[S.gaps] === 0) { stopTime(false); return; }
+  if (planned) { const e = planned; planned = null; e.run(false); if (ev) return; }
   if (S.events && idle * bars > EVENT_REST[S.events] && chance(Math.min(0.9, EVENT_ODDS[S.events] * bars))) {
-    const open = mix(EVENTS.filter((e) => e.w && e.id !== lastEvent));
+    const open = EVENTS.filter((e) => e.w && e.id !== lastEvent && e.ok());
     let r = Math.random() * open.reduce((a, e) => a + e.w, 0);
-    const first = open.findIndex((e) => (r -= e.w) < 0);
-    for (const e of [open[first], ...open]) { e.run(false); if (ev) return; } // one that cannot happen now says so and the next is tried
+    planned = open.find((e) => (r -= e.w) < 0) || null;
   }
+  if (GAP_LOOPS[S.gaps] && loopCount % GAP_LOOPS[S.gaps] === 0) { stopTime(false); return; }
   if (FILL_LOOPS[S.fills] && loopCount % FILL_LOOPS[S.fills] === FILL_LOOPS[S.fills] - 1) bigFill(false); // not the loops the gaps fall on
 }
 
@@ -561,6 +572,7 @@ function play() {
 }
 function stop() {
   cancel();
+  planned = null;
   hearing = null;
   playing = false;
   for (const fn of queue.splice(0)) fn();
@@ -753,10 +765,31 @@ function renderMode() {
     return b;
   }));
   $('modeHint').textContent = speaker()
-    ? 'It records only when it is silent: when stopped, in the gaps it leaves (the green box), or when you tap Jump in.'
+    ? 'It records only when it is silent: when stopped, in the gaps it leaves (the green box), or when you tap Record.'
     : 'It records whenever you make a sound. Drag the line on the meter to make it more or less easily set off.';
 }
+// The first recording is the whole band for a while, so it has to have
+// something in it: two seconds of sound, or three separate notes. Until then
+// what has been recorded is kept and the next sound is added to it.
+let first = null, firstTimer = 0;
 function onPhrase(samples) {
+  if (bank.length) { take(samples); return; }
+  clearTimeout(firstTimer);
+  if (first) { const all = new Float32Array(first.length + samples.length); all.set(first); all.set(samples, first.length); samples = all; }
+  const most = Math.round(4 * io.sr);
+  if (samples.length >= most) samples = samples.slice(0, most);
+  if (samples.length >= Math.min(most, 2 * io.sr) || makePhrase(samples, io.sr, io.ctx, { fine: true, dry: true }).cuts.length >= 3) { first = null; take(samples); return; }
+  first = samples;
+  const settle = () => { // nothing more is coming: make do
+    if (!first || bank.length) return;
+    if (seg && seg.active) { firstTimer = setTimeout(settle, 1500); return; }
+    const all = first;
+    first = null;
+    take(all);
+  };
+  firstTimer = setTimeout(settle, 5000);
+}
+function take(samples) {
   const p = makePhrase(samples, io.sr, io.ctx, { fine: true });
   bank.push(p);
   if (bank.length > 24) remove(bank.find((x) => x !== p && !TRACKS.some((t) => t.sounds.some((c) => c.phrase === x))) || bank[0], true);
@@ -771,7 +804,7 @@ async function listen(on) {
   if (on) {
     io.ensure();
     try { await io.openMic(); } catch (err) { say('Could not open the microphone: ' + err.message); return; }
-    if (!seg) seg = new Segmenter(io.sr, () => ({ threshold: threshold(), pause: !speaker() ? 0.3 : manual ? 0.6 : playing ? 5 : 0.5, minDur: 0.06, minLoud: 4, maxDur: loopDur() }), onPhrase);
+    if (!seg) seg = new Segmenter(io.sr, () => ({ threshold: threshold(), pause: !bank.length ? 0.9 : !speaker() ? 0.3 : manual ? 0.6 : playing ? 5 : 0.5, minDur: 0.06, minLoud: 4, maxDur: loopDur() }), onPhrase);
   } else { record(false); io.closeMic(); if (seg) seg.reset(); levelDb = -100; }
   listening = on;
   renderTransport();
@@ -779,7 +812,7 @@ async function listen(on) {
 function remove(p, quiet) {
   bank.splice(bank.indexOf(p), 1);
   if (selected === p) selected = null;
-  if (!bank.length) { stop(); history.length = 0; for (const t of TRACKS) { t.sounds = []; t.cells = []; } keyPc = null; renderKey(); lastSaid = ''; }
+  if (!bank.length) { stop(); first = null; history.length = 0; for (const t of TRACKS) { t.sounds = []; t.cells = []; } keyPc = null; renderKey(); lastSaid = ''; }
   else for (const t of TRACKS) if (t.sounds.some((c) => c.phrase === p)) { t.sounds = []; cast(t); }
   if (!quiet) renderBank();
 }
@@ -999,12 +1032,15 @@ function resize() {
   nextStep = nextStep % steps; // keep the playhead where it is in the bar
 }
 function renderTransport() {
-  $('play').textContent = playing ? 'Pause' : 'Start';
+  $('play').dataset.state = playing ? 'on' : 'off';
+  $('play').setAttribute('aria-label', playing ? 'Pause' : 'Play');
   $('play').disabled = !bank.length;
+  $('panel').classList.toggle('idle', !playing);
   $('mic').classList.toggle('on', listening);
   $('mic').setAttribute('aria-pressed', listening);
   $('threshold').hidden = speaker();
-  $('modeToggle').textContent = speaker() ? 'Speaker' : 'Headphones';
+  $('modeToggle').dataset.mode = S.mode;
+  $('modeToggle').setAttribute('aria-checked', !speaker());
 }
 function settings(open) {
   $('sheet').hidden = $('scrim').hidden = !open;
@@ -1023,32 +1059,40 @@ function outLevels() {
   analyser.getByteFrequencyData(spectrum);
   return spectrum;
 }
-// The front panel: one word for the state, a line under it, the big button, the lamps.
+// The front panel: the ring round play is the microphone, the bars are the
+// loop, and each pad has a lamp: lit for what is happening, blinking for
+// what is about to.
 function renderPanel(open) {
-  const set = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };
-  let state, word, line, label, sub;
-  if (!listening) [state, word, line, label, sub] = ['off', bank.length ? (playing ? 'Playing' : 'Paused') : 'Ready', 'The microphone is off. Tap the circle to turn it on.', 'Start', 'Turns on the microphone'];
-  else if (manual) [state, word, line, label, sub] = ['rec', 'Recording', playing ? 'The loop is quiet and keeping time. It comes back when you stop.' : 'Make your sound. It stops when you do.', 'Stop', 'or just stop making sound'];
-  else if (!bank.length) [state, word, line, label, sub] = ['open', 'Listening', 'Make a sound: clap, tap, sing or say something. It becomes the band.', 'Jump in', 'Records until you stop'];
-  else if (!playing) [state, word, line, label, sub] = ['open', 'Paused', 'It is listening: any sound you make now is added.', 'Jump in', 'Records until you stop'];
-  else if (speaker() && open) [state, word, line, label, sub] = ['open', 'Your turn', 'It has left a gap and is listening. Make a sound.', 'Jump in', 'Loop goes quiet, stops when you do'];
-  else [state, word, line, label, sub] = [speaker() ? 'shut' : 'open', 'Playing', lastSaid || (speaker() ? 'It listens in the gaps it leaves, or tap Jump in.' : 'It is listening: any sound you make is added.'), 'Jump in', 'Loop goes quiet, stops when you do'];
-  set('stateWord', word); set('stateLine', line); set('jumpLabel', label); set('jumpSub', sub);
-  $('jump').dataset.state = state;
-  $('jump').setAttribute('aria-pressed', !!manual);
   const level = listening ? Math.max(0, Math.min(1, (levelDb + 70) / 60)) : 0;
   $('micRing').setAttribute('stroke-dasharray', `${(level * 641).toFixed(0)} 641`);
   const spec = playing ? outLevels() : null, bars = $('outBars').children;
   for (let i = 0; i < bars.length; i++) bars[i].style.height = Math.max(8, spec ? (spec[1 + i * 2] / 255) ** 1.5 * 100 : 0) + '%';
   $('outBars').classList.toggle('live', playing && !manual);
+  const hint = bank.length || !listening ? '' : first || (seg && seg.active) ? 'Keep going' : 'Make some sounds';
+  if ($('hint').textContent !== hint) $('hint').textContent = hint;
+  // record: blinking when a gap is on its way, lit while it is taking sound in
+  const rec = $('rec'), taking = !!manual || open, hot = !!manual || (!!seg && seg.active);
+  rec.classList.toggle('on', taking);
+  rec.classList.toggle('hot', hot);
+  rec.classList.toggle('next', !taking && playing && !!ev && ev.name === 'stoptime' && !!ev.gap);
+  rec.setAttribute('aria-pressed', hot);
+  // a fill or a gap waiting for the end of the loop is still the groove
+  const waiting = !!ev && (ev.name === 'stoptime' || (ev.name === 'fill' && nextStep <= ev.cutAt));
+  const now = !playing ? '' : !ev || waiting ? 'groove' : ev.name;
+  const next = !playing ? '' : waiting && ev.name === 'fill' ? 'fill' : planned ? planned.id : '';
   for (const b of $('events').children) {
-    const on = b.dataset.id === 'groove' ? !ev : !!ev && ev.name === b.dataset.id;
-    b.classList.toggle('on', playing && on);
-    b.setAttribute('aria-pressed', playing && on);
+    b.classList.toggle('on', b.dataset.id === now);
+    b.classList.toggle('next', b.dataset.id === next && next !== now);
+    b.setAttribute('aria-pressed', b.dataset.id === now);
   }
 }
 function buildUI() {
-  $('jump').onclick = () => (listening ? record(!manual) : listen(true));
+  $('rec').onclick = () => record(!manual);
+  $('startBtn').onclick = async () => {
+    await listen(true); // straight away it is listening for the first sound
+    if (listening) $('start').hidden = true;
+    else $('startMsg').textContent = lastSaid + ' Tap to try again.';
+  };
   $('modeToggle').onclick = () => setMode(speaker() ? 'headphones' : 'speaker');
   $('openSettings').onclick = () => settings(true);
   $('closeSettings').onclick = $('scrim').onclick = () => settings(false);
@@ -1068,10 +1112,11 @@ function buildUI() {
   $('newBeat').onclick = () => later(newBeat);
   $('change').onclick = () => later(change);
   $('events').replaceChildren(...[{ id: 'groove', label: 'Groove', what: 'The plain loop, with nothing special going on', run() { cancel(); say('Back to the groove.'); } }, ...EVENTS].map((e) => {
-    const b = el('button', '', e.label);
+    const b = el('button', 'pad');
+    b.append(el('i', 'led'), el('span', '', e.label));
     b.dataset.id = e.id;
     b.title = e.what;
-    b.onclick = () => { if (!bank.length || !playing) return; const no = e.run(true); if (no) say(no); };
+    b.onclick = () => { if (!bank.length || !playing) return; planned = null; const no = e.run(true); if (no) say(no); };
     return b;
   }));
   $('clear').onclick = () => { if (confirm('Throw away every sound and the loop?')) { while (bank.length) remove(bank[0], true); renderBank(); $('news').replaceChildren(); } };
@@ -1096,4 +1141,4 @@ function frame() {
 }
 buildUI();
 frame();
-window.looper = { bank, S, TRACKS, T, get io() { return io; }, get floor() { return floorDb; }, change, history, add: onPhrase, events: Object.fromEntries(EVENTS.map((e) => [e.id, e.run])), get ev() { return ev; }, get step() { return nextStep; }, get steps() { return steps; }, get harmony() { return harmony; } }; // for poking at from the console
+window.looper = { bank, S, TRACKS, T, get io() { return io; }, get floor() { return floorDb; }, change, history, add: take, hear: onPhrase, events: { ...Object.fromEntries(EVENTS.map((e) => [e.id, e.run])), stoptime: stopTime }, get planned() { return planned && planned.id; }, get ev() { return ev; }, get step() { return nextStep; }, get steps() { return steps; }, get harmony() { return harmony; } }; // for poking at from the console
