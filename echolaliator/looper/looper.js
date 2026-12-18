@@ -76,8 +76,10 @@ const enabled = (t) => t.drum || S[t.id];
 const live = (t) => enabled(t) && !t.mute && t.sounds.length > 0; // can be heard
 
 // ---------- the news line: what it just did ----------
+let lastSaid = ''; // the newest line of news, shown on the front panel
 function say(text) {
   const li = el('li', '', text);
+  lastSaid = text;
   $('news').prepend(li);
   while ($('news').children.length > 3) $('news').lastChild.remove();
 }
@@ -523,7 +525,7 @@ const EVENTS = [
   { id: 'fill', label: 'Big fill', w: 0, run: bigFill, what: 'Two parts play something fast to end the loop; the rest get out of the way' },
   { id: 'solo', label: 'Solo break', w: 2, run: solo, what: 'The melody improvises for a few loops, alone or over one drum' },
   { id: 'sample', label: 'Sample', w: 2, run: sample, what: 'One recording is played as it was, or scratched, while the band stops or thins out' },
-  { id: 'stoptime', label: 'Stop-time', w: 3, run: stopTime, what: 'The end of the loop is left silent for you to fill' },
+  { id: 'stoptime', label: 'Gap for you', w: 3, run: stopTime, what: 'The end of the loop is left silent for you to fill' },
 ];
 // As each loop starts: maybe begin an event, or the regular fill.
 function onLoop() {
@@ -749,7 +751,7 @@ function renderMode() {
     return b;
   }));
   $('modeHint').textContent = speaker()
-    ? 'It records only when it is silent: when stopped, in the gaps it leaves (the green box), or when you press Record.'
+    ? 'It records only when it is silent: when stopped, in the gaps it leaves (the green box), or when you tap Jump in.'
     : 'It records whenever you make a sound. Drag the line on the meter to make it more or less easily set off.';
 }
 function onPhrase(samples) {
@@ -761,7 +763,7 @@ function onPhrase(samples) {
   if (manual) record(false);
   integrate(p); // a new sound is heard straight away; every other change waits for the loop to come round
   renderBank();
-  $('hero').hidden = true;
+  renderTransport();
 }
 async function listen(on) {
   if (on) {
@@ -775,7 +777,7 @@ async function listen(on) {
 function remove(p, quiet) {
   bank.splice(bank.indexOf(p), 1);
   if (selected === p) selected = null;
-  if (!bank.length) { stop(); history.length = 0; for (const t of TRACKS) { t.sounds = []; t.cells = []; } keyPc = null; renderKey(); $('hero').hidden = false; }
+  if (!bank.length) { stop(); history.length = 0; for (const t of TRACKS) { t.sounds = []; t.cells = []; } keyPc = null; renderKey(); lastSaid = ''; }
   else for (const t of TRACKS) if (t.sounds.some((c) => c.phrase === p)) { t.sounds = []; cast(t); }
   if (!quiet) renderBank();
 }
@@ -995,24 +997,61 @@ function resize() {
   nextStep = nextStep % steps; // keep the playhead where it is in the bar
 }
 function renderTransport() {
-  $('play').textContent = playing ? 'Stop' : 'Play';
-  $('play').classList.toggle('on', playing);
+  $('play').textContent = playing ? 'Pause' : 'Start';
   $('play').disabled = !bank.length;
   $('mic').classList.toggle('on', listening);
   $('mic').setAttribute('aria-pressed', listening);
-
-  $('heroStart').hidden = listening;
-  $('rec').hidden = !speaker();
-  $('rec').textContent = manual ? 'Stop recording' : 'Record';
-  $('rec').classList.toggle('on', !!manual);
-  $('rec').setAttribute('aria-pressed', !!manual);
   $('threshold').hidden = speaker();
-  $('heroWait').hidden = !listening;
+  $('modeToggle').textContent = speaker() ? 'Speaker' : 'Headphones';
+}
+function settings(open) {
+  $('sheet').hidden = $('scrim').hidden = !open;
+  if (open) { renderBank(); $('closeSettings').focus(); } else $('openSettings').focus();
+}
+// How loud the loop is, for the bars on the front panel.
+let analyser = null, spectrum = null;
+function outLevels() {
+  if (!io.ctx) return null;
+  if (!analyser) {
+    analyser = io.ctx.createAnalyser();
+    analyser.fftSize = 128; analyser.smoothingTimeConstant = 0.6;
+    io.master.connect(analyser);
+    spectrum = new Uint8Array(analyser.frequencyBinCount);
+  }
+  analyser.getByteFrequencyData(spectrum);
+  return spectrum;
+}
+// The front panel: one word for the state, a line under it, the big button, the lamps.
+function renderPanel(open) {
+  const set = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };
+  let state, word, line, label, sub;
+  if (!listening) [state, word, line, label, sub] = ['off', bank.length ? (playing ? 'Playing' : 'Paused') : 'Ready', 'The microphone is off. Tap the circle to turn it on.', 'Start', 'Turns on the microphone'];
+  else if (manual) [state, word, line, label, sub] = ['rec', 'Recording', playing ? 'The loop is quiet and keeping time. It comes back when you stop.' : 'Make your sound. It stops when you do.', 'Stop', 'or just stop making sound'];
+  else if (!bank.length) [state, word, line, label, sub] = ['open', 'Listening', 'Make a sound: clap, tap, sing or say something. It becomes the band.', 'Jump in', 'Records until you stop'];
+  else if (!playing) [state, word, line, label, sub] = ['open', 'Paused', 'It is listening: any sound you make now is added.', 'Jump in', 'Records until you stop'];
+  else if (speaker() && open) [state, word, line, label, sub] = ['open', 'Your turn', 'It has left a gap and is listening. Make a sound.', 'Jump in', 'Loop goes quiet, stops when you do'];
+  else [state, word, line, label, sub] = [speaker() ? 'shut' : 'open', 'Playing', lastSaid || (speaker() ? 'It listens in the gaps it leaves, or tap Jump in.' : 'It is listening: any sound you make is added.'), 'Jump in', 'Loop goes quiet, stops when you do'];
+  set('stateWord', word); set('stateLine', line); set('jumpLabel', label); set('jumpSub', sub);
+  $('jump').dataset.state = state;
+  $('jump').setAttribute('aria-pressed', !!manual);
+  const level = listening ? Math.max(0, Math.min(1, (levelDb + 70) / 60)) : 0;
+  $('micRing').setAttribute('stroke-dasharray', `${(level * 641).toFixed(0)} 641`);
+  const spec = playing ? outLevels() : null, bars = $('outBars').children;
+  for (let i = 0; i < bars.length; i++) bars[i].style.height = Math.max(8, spec ? (spec[1 + i * 2] / 255) ** 1.5 * 100 : 0) + '%';
+  $('outBars').classList.toggle('live', playing && !manual);
+  for (const b of $('events').children) {
+    const on = b.dataset.id === 'groove' ? !ev : !!ev && ev.name === b.dataset.id;
+    b.classList.toggle('on', playing && on);
+    b.setAttribute('aria-pressed', playing && on);
+  }
 }
 function buildUI() {
-  $('heroSpeaker').onclick = () => { setMode('speaker'); listen(true); };
-  $('heroPhones').onclick = () => { setMode('headphones'); listen(true); };
-  $('rec').onclick = () => record(!manual);
+  $('jump').onclick = () => (listening ? record(!manual) : listen(true));
+  $('modeToggle').onclick = () => setMode(speaker() ? 'headphones' : 'speaker');
+  $('openSettings').onclick = () => settings(true);
+  $('closeSettings').onclick = $('scrim').onclick = () => settings(false);
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('sheet').hidden) settings(false); });
+  $('outBars').replaceChildren(...Array.from({ length: 22 }, () => el('i')));
   let dragging = false;
   $('threshold').addEventListener('pointerdown', () => { dragging = true; });
   addEventListener('pointerup', () => { dragging = false; });
@@ -1026,7 +1065,7 @@ function buildUI() {
   setTempo(S.bpm);
   $('newBeat').onclick = () => later(newBeat);
   $('change').onclick = () => later(change);
-  $('events').replaceChildren(...EVENTS.map((e) => {
+  $('events').replaceChildren(...[{ id: 'groove', label: 'Groove', what: 'The plain loop, with nothing special going on', run() { cancel(); say('Back to the groove.'); } }, ...EVENTS].map((e) => {
     const b = el('button', '', e.label);
     b.dataset.id = e.id;
     b.title = e.what;
@@ -1050,8 +1089,8 @@ function frame() {
   $('strip').dataset.state = state;
   if ($('micLabel').textContent !== label) $('micLabel').textContent = label;
   $('pickedPlay').textContent = heard && heard.p === selected ? 'Stop' : 'Hear it';
-  for (const b of $('events').children) b.classList.toggle('on', !!ev && ev.name === b.dataset.id);
-  draw();
+  renderPanel(open);
+  if (!$('sheet').hidden) draw();
 }
 buildUI();
 frame();

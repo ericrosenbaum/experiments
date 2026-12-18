@@ -130,3 +130,10 @@ chord takes the inversion nearest the one before it. From hit to hit the
 voicing drops a note, turns over, takes the other colour or gains a note,
 and some patterns roll their chords like a strum. The more notes, the quieter
 each one. Voicings and rhythm are rewritten as one of the changes over time.
+
+**The front panel (looper).** The page is a control panel: one word for the
+state and a line under it; a round button that turns the microphone on and
+then jumps in with a recording (its ring is the microphone level); bars for
+the loop's level; a lamp for each thing it can be playing, lit when it is and
+tapped to ask for it next; Pause; and speaker or headphones. The bank, the
+grid and every setting are behind the settings button.
