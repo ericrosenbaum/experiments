@@ -11,6 +11,8 @@ import { noteName, NOTE_NAMES } from '../analysis.js';
 import * as G from './pattern.js';
 
 const $ = (id) => document.getElementById(id);
+// An old copy of the page with this newer script (see the note in index.html): load the page again, once.
+if (!$('jump') && !sessionStorage.getItem('looper-reloaded')) { sessionStorage.setItem('looper-reloaded', '1'); location.reload(); }
 const el = (tag, cls, text) => {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
