@@ -88,6 +88,7 @@ that are silent meanwhile (`begin`, `at` and `EVENTS` in `looper.js`).
 | Bridge | two or four loops of an earlier, quite different loop it remembers, then straight back to where it was |
 | Big fill | at the end of a loop two parts play something fast together and the rest stop; by default every second loop |
 | Solo break | the melody improvises for a few loops, alone or over one drum: runs, arpeggios, silences, stretches outside the key |
+| Sample | one recording with a lot going on in it is played just as it was recorded, or cut up and scratched in rhythm, while the band stops or thins out |
 | Stop-time | the end of the loop is left silent for you: the last beat, or a hit and then two beats or a bar of silence |
 
 A sound recorded during a breakdown or drop-out brings its part straight back in.
@@ -112,3 +113,11 @@ stretches into pieces. A part keeps up to four pieces: drums play their quiet
 hits with the others, bass and melody play each note with the piece nearest
 in pitch, and an unpitched melody takes its pieces in turn. Chords need a
 piece with a held note in it and play a little of what surrounds that note.
+
+**Keeping the recording recognisable (looper).** Notes are moved by octaves
+to sit within half an octave of the pitch a piece was recorded at; a melody
+note within a semitone is played unshifted, and most melody notes are written
+onto pitches the sound was recorded at. Every hit plays more of the recording
+than it needs: drums run on past their attack, bass and melody notes run on
+into whatever came next, and a chord starts at the sound's own attack and
+rings on after its held note.
