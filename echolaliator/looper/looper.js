@@ -630,21 +630,26 @@ function sound(t, cell, when, n) {
     // an unpitched sound is treated as if it were the key note
     const base = main.pitch != null ? main.pitch : keyMidi(60);
     let target = keyMidi(base) + G.degToSemis(scale(), deg) + (cell.semi || 0);
-    if (t.id === 'bass') target -= base > 52 ? 12 : 0;
-    // the note moved by octaves until it is within half an octave of a pitch: sounds stay near where they were recorded
+    // Sounds stay near where they were recorded. The note is moved by octaves until it is within
+    // half an octave of a piece's pitch, and the piece that then needs the least shifting plays it.
     const near = (own) => own + ((((target - own + 6) % 12) + 12) % 12) - 6;
+    const shift = (x) => Math.abs(near(x.pitch) - x.pitch);
     let c = main;
     if (!cell.cut && t.sounds.length > 1) {
       if (main.pitch == null) c = t.sounds[turn % t.sounds.length]; // its pieces in turn, the same each time round
-      else if (t.id === 'bass') c = t.sounds.reduce((best, x) => (Math.abs(x.pitch - target) < Math.abs(best.pitch - target) ? x : best));
-      else if (!cell.ev && turn % 4 === 3) c = t.sounds[turn % t.sounds.length]; // every fourth note of the melody: whichever piece is next
-      else c = t.sounds.reduce((best, x) => (Math.abs(near(x.pitch) - x.pitch) < Math.abs(near(best.pitch) - best.pitch) ? x : best)); // the piece that needs the least shifting
+      else {
+        c = t.sounds.reduce((best, x) => (shift(x) < shift(best) ? x : best));
+        const next = t.sounds[turn % t.sounds.length]; // every fourth note of the melody: whichever piece is next, if it fits nearly as well
+        if (t.id === 'lead' && !cell.ev && turn % 4 === 3 && shift(next) <= 2) c = next;
+      }
     }
     const own = c.pitch != null ? c.pitch : keyMidi(60);
-    if (t.id === 'lead' && !cell.ev) { // (a solo keeps its shape)
-      target = near(own);
-      if (Math.abs(target - own) <= 1) target = own; // close enough: played just as it was recorded
-    }
+    target = near(own);
+    if (t.id === 'lead') {
+      // within a semitone, or more than a major third away: played just as it was recorded
+      // (a note of a solo that is meant to be outside the key keeps its shift)
+      if (Math.abs(target - own) <= 1 || (Math.abs(target - own) > 4 && !cell.semi)) target = own;
+    } else if (own > 57) target -= 12; // a bass sound recorded high comes down one octave, and no more
     const rate = Math.max(0.25, Math.min(4, 2 ** ((target - own) / 12)));
     // More of the recording than the note strictly needs. A chord starts at the sound's own attack
     // and rings on after its held note; bass and melody notes run on into whatever came next.

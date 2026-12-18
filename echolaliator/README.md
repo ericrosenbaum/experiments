@@ -116,7 +116,8 @@ piece with a held note in it and play a little of what surrounds that note.
 
 **Keeping the recording recognisable (looper).** Notes are moved by octaves
 to sit within half an octave of the pitch a piece was recorded at; a melody
-note within a semitone is played unshifted, and most melody notes are written
+note within a semitone, or more than a major third away, is played unshifted
+(a bass sound recorded high comes down one octave), and most melody notes are written
 onto pitches the sound was recorded at. Every hit plays more of the recording
 than it needs: drums run on past their attack, bass and melody notes run on
 into whatever came next, and a chord starts at the sound's own attack and
