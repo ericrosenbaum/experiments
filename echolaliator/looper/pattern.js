@@ -278,3 +278,48 @@ export function genSolo(total, h, steps, n, bends) {
   out.set(total, { v: 1, len: 4, deg: target });
   return out;
 }
+
+// A recording cut up and scratched for `total` steps. `marks` are the times
+// (in seconds) of its attacks and D its length; sd is the length of a step.
+// It works its way through the recording: stutters on one attack, plays
+// stretches straight, rocks a piece forwards and backwards, rolls in
+// thirty-second notes, slows down or speeds up. Returns a list of
+//   { s, at, len, rate?, rev?, scoop?, fall?, v }
+// s is the step (it can be a half), at the place in the recording, len in steps.
+export function genScratch(total, sd, marks, D) {
+  const out = [];
+  if (marks.length < 2) marks = [0, D * 0.25, D * 0.5, D * 0.75];
+  let s = 0, k = 0, last = '';
+  while (s < total) {
+    const m = marks[k % marks.length], left = total - s;
+    let kind = left <= 2 ? 'chunk' : any(['stutter', 'stutter', 'chunk', 'chunk', 'chunk', 'rock', 'rock', 'roll', 'bend', 'rest']);
+    if (kind === 'rest' && (last === 'rest' || s === 0)) kind = 'chunk';
+    last = kind;
+    if (kind === 'rest') s += any([1, 2]);
+    else if (kind === 'stutter') { // the same attack again and again, then on
+      const n = Math.min(left, any([2, 3, 3, 4]));
+      for (let i = 0; i < n; i++) out.push({ s: s + i, at: m, len: i === n - 1 ? 1.5 : 0.8, v: 0.7 + (0.3 * i) / n });
+      s += n; k++;
+    } else if (kind === 'rock') { // forwards and back over one piece, like a hand on a record
+      const n = Math.min(Math.floor(left / 2), any([1, 2, 2, 3])), bend = any([-7, -5, -12]);
+      for (let i = 0; i < n; i++) {
+        out.push({ s: s + 2 * i, at: m, len: 1, fall: bend, v: 0.95 });
+        out.push({ s: s + 2 * i + 1, at: m, len: 1, rev: true, fall: bend, v: 0.8 });
+      }
+      s += 2 * n;
+    } else if (kind === 'roll') { // thirty-second notes, rising
+      const n = Math.min(left, any([1, 2, 2]));
+      for (let i = 0; i < 2 * n; i++) out.push({ s: s + i / 2, at: m, len: 0.5, rate: 1 + 0.12 * i, v: 0.6 + (0.4 * i) / (2 * n) });
+      s += n; k++;
+    } else if (kind === 'bend') { // a stretch at the wrong speed
+      const len = Math.min(left, any([2, 3, 4])), rate = any([0.5, 0.67, 1.5, 2]);
+      out.push({ s, at: m, len, rate, fall: chance(0.5) ? any([-12, -7, 5]) : 0, v: 0.9 });
+      s += len; k++;
+    } else { // a stretch played straight
+      const len = Math.min(left, any([2, 2, 3, 4, 6]));
+      out.push({ s, at: m, len, v: 1 });
+      s += len; k += any([1, 1, 2]);
+    }
+  }
+  return out;
+}

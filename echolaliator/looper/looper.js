@@ -112,7 +112,7 @@ function cast(t, from = pool(), fresh = false) {
   const top = r.slice(0, Math.max(1, Math.ceil(r.length / 4)));
   voice(t, any(top), top);
 }
-// Give a part its sound, plus up to three more pieces to vary it with:
+// Give a part its sound, plus more pieces to vary it with (three for a drum, seven otherwise):
 //   drums    the next best for the part; they play the quiet hits
 //   bass, melody   other pitched pieces of the same recording (each note is
 //            played by the piece nearest it in pitch), or, for a recording
@@ -121,7 +121,7 @@ function voice(t, main, top = []) {
   let more = [];
   if (t.drum) more = top.filter((c) => c !== main);
   else if (t.id !== 'chord') more = main.phrase.cuts.filter((c) => c !== main && c.dur >= 0.06 && (c.pitch != null) === (main.pitch != null));
-  t.sounds = [main, ...more.map((c) => [Math.random(), c]).sort((a, b) => a[0] - b[0]).slice(0, 3).map((x) => x[1])];
+  t.sounds = [main, ...more.map((c) => [Math.random(), c]).sort((a, b) => a[0] - b[0]).slice(0, t.drum ? 3 : 7).map((x) => x[1])];
   t.flash = performance.now();
   tuneDrums();
 }
@@ -153,7 +153,15 @@ function write(t, how) {
   else if (t.id === 'bass') t.cells = G.genBass(steps, feel(), harmony, n);
   else if (t.id === 'chord') t.cells = G.genChords(steps, feel(), harmony);
   else if (how && how.tune) { t.cells = G.leadFromTune(how.tune, steps, stepDur(), keyMidi(60), scale()); t.tuneOf = how.from; }
-  else { t.cells = G.genLead(steps, feel(), harmony, n, S.bends); t.tuneOf = null; }
+  else {
+    t.cells = G.genLead(steps, feel(), harmony, n, S.bends); t.tuneOf = null;
+    // most of its notes are moved onto pitches its sound was recorded at
+    const own = t.sounds.filter((c) => c.pitch != null).map((c) => G.semisToDeg(scale(), c.pitch - keyMidi(c.pitch)));
+    for (const c of t.cells) if (c && own.length && chance(0.6)) {
+      const d = own.map((o) => o + n * Math.round((c.deg - o) / n)).sort((x, y) => Math.abs(x - c.deg) - Math.abs(y - c.deg))[0];
+      if (Math.abs(d - c.deg) <= 2) c.deg = d;
+    }
+  }
   t.flash = performance.now();
 }
 function newHarmony() { harmony = G.genHarmony(steps, scale().length); }
@@ -423,15 +431,7 @@ function solo() {
   const band = TRACKS.filter((t) => t !== T.lead && live(t));
   const over = chance(0.12) ? [] : band.filter((t) => chance(0.75));
   if (!over.length && band.length && chance(0.8)) over.push(any(band));
-  const thin = Object.fromEntries(over.map((t) => [t.id, t.cells.map((c, s) => {
-    const b = s % 16;
-    if (!c) return null;
-    if (t.id === 'kick') return b === 0 || ((b === 8 || b === 10) && chance(0.5)) ? { ...c, v: c.v * 0.85 } : null;
-    if (t.id === 'snare') return b === 12 || (b === 4 && chance(0.5)) ? { ...c, v: c.v * 0.7 } : null;
-    if (t.id === 'hat') return b % 4 === (t.cells[2] && !t.cells[0] ? 2 : 0) ? { ...c, v: Math.min(c.v, 0.5) } : null;
-    if (t.id === 'bass') return b % 8 === 0 ? { ...c, v: c.v * 0.85, len: 3 } : null;
-    return b === t.cells.slice(s - b, s - b + 16).findIndex(Boolean) ? { ...c, v: c.v * 0.7, len: 6 } : null; // chords: the first of each bar, held
-  })]));
+  const thin = pared(over);
   begin({ name: 'solo' });
   for (const [o, cell] of G.genSolo(total, harmony, steps, scale().length, S.bends)) T.lead.once.set(B + o, { ...cell, ev: true });
   at(B, (e) => {
@@ -441,6 +441,51 @@ function solo() {
     say(`Solo break: the melody improvises for ${loops} loops, ${over.length ? `over a pared-down ${over.map((t) => t.name.toLowerCase()).join(', ')}` : 'alone'}.`);
   });
   at(B + total, () => say('The band is back.'));
+}
+// Parts pared down to their bones, for playing under something else.
+function pared(parts) {
+  return Object.fromEntries(parts.map((t) => [t.id, t.cells.map((c, s) => {
+    const b = s % 16;
+    if (!c) return null;
+    if (t.id === 'kick') return b === 0 || ((b === 8 || b === 10) && chance(0.5)) ? { ...c, v: c.v * 0.85 } : null;
+    if (t.id === 'snare') return b === 12 || (b === 4 && chance(0.5)) ? { ...c, v: c.v * 0.7 } : null;
+    if (t.id === 'hat') return b % 4 === (t.cells[2] && !t.cells[0] ? 2 : 0) ? { ...c, v: Math.min(c.v, 0.5) } : null;
+    if (t.id === 'bass') return b % 8 === 0 ? { ...c, v: c.v * 0.85, len: 3 } : null;
+    return b === t.cells.slice(s - b, s - b + 16).findIndex(Boolean) ? { ...c, v: c.v * 0.7, len: 6 } : null; // chords: the first of each bar, held
+  })]));
+}
+
+// The sample: one recording that has a lot going on in it is played as it
+// was recorded, or cut up and scratched in rhythm, while the band stops or
+// thins out.
+let lastSample = null;
+function interest(p) {
+  const pitches = new Set(p.cuts.filter((c) => c.pitch != null).map((c) => Math.round(c.pitch))).size, flats = p.cuts.map((c) => c.flat);
+  return Math.min(3, p.cuts.length / Math.max(0.3, p.duration) / 2) // many attacks in a short time
+    + Math.min(2, pitches / 2) + (p.tune ? 1 : 0) // a pattern of pitches
+    + Math.min(1.5, (Math.max(...flats) - Math.min(...flats)) * 4) // noise and tone both
+    + Math.min(1.5, p.duration) - (p === lastSample ? 3 : 0) + Math.random();
+}
+function sample(asked) {
+  const long = bank.filter((p) => p.duration >= 0.4);
+  const p = asked && selected ? selected : long.sort((a, b) => interest(b) - interest(a))[0];
+  if (!p) return 'No sound long enough to feature yet.';
+  const scratch = chance(p.cuts.length >= 2 ? 0.55 : 0.3), B = nextLoop();
+  const total = (scratch ? (steps === 16 ? any([2, 2, 4]) : any([1, 1, 2])) : Math.max(1, Math.ceil((p.duration + 0.05) / loopDur()))) * steps;
+  const drums = [T.kick, any([T.hat, T.snare])].filter(live), over = chance(scratch ? 0.7 : 0.4) ? drums : [];
+  const shots = new Map();
+  if (scratch) for (const g of G.genScratch(total, stepDur(), p.cuts.map((c) => c.t), p.duration)) {
+    const n = B + Math.floor(g.s);
+    shots.set(n, [...(shots.get(n) || []), { ...g, p, delay: g.s % 1 }]);
+  } else shots.set(B, [{ p, at: 0, dur: p.duration }]);
+  begin({ name: 'sample', shots });
+  at(B, (e) => {
+    e.off = ALL();
+    e.thin = pared(over);
+    say(`Sample: ${num(p)} ${scratch ? 'cut up and scratched' : 'played just as you recorded it'}, ${over.length ? `over a pared-down ${over.map((t) => t.name.toLowerCase()).join(' and ')}` : 'on its own'}.`);
+  });
+  at(B + total, () => say('The band is back.'));
+  lastSample = p;
 }
 
 // Stop-time: the band stops short and leaves the end of the loop empty for
@@ -476,6 +521,7 @@ const EVENTS = [
   { id: 'bridge', label: 'Bridge', w: 2, run: bridge, what: 'Two or four loops of how it sounded a while ago, then straight back' },
   { id: 'fill', label: 'Big fill', w: 0, run: bigFill, what: 'Two parts play something fast to end the loop; the rest get out of the way' },
   { id: 'solo', label: 'Solo break', w: 2, run: solo, what: 'The melody improvises for a few loops, alone or over one drum' },
+  { id: 'sample', label: 'Sample', w: 2, run: sample, what: 'One recording is played as it was, or scratched, while the band stops or thins out' },
   { id: 'stoptime', label: 'Stop-time', w: 3, run: stopTime, what: 'The end of the loop is left silent for you to fill' },
 ];
 // As each loop starts: maybe begin an event, or the regular fill.
@@ -531,6 +577,7 @@ function pump() {
       t.once.delete(nextStep);
       if (cell && live(t)) sound(t, cell, when, nextStep);
     }
+    if (ev && ev.shots) for (const sh of ev.shots.get(nextStep) || []) shot(sh, when);
     played.push({ n: nextStep, t: nextTime });
     if (played.length > 64) played.shift();
     nextStep++;
@@ -551,34 +598,61 @@ function sound(t, cell, when, n) {
   const room = ev && ev.cutAt > n ? (ev.cutAt - n) * sd : Infinity; // nothing rings on into a silence that is coming
   if (t.drum) {
     const c = cell.cut || (cell.v < 0.5 && t.sounds.length > 1 ? t.sounds[1 + ((n % steps) % (t.sounds.length - 1))] : t.sounds[0]), rate = 2 ** (t.shift / 12); // quiet hits use the other pieces
-    const max = t.id === 'hat' ? 0.09 : t.id === 'kick' ? 0.3 : 0.22;
-    io.play({ buffer: c.phrase.buffer, when, offset: c.t, dur: Math.min(c.dur / rate, max, room), gain: (c.punch || c.gain) * cell.v ** 1.6 * (t.id === 'hat' ? 0.5 : 1), rate, decay: true });
+    const max = t.id === 'hat' ? 0.16 : t.id === 'kick' ? 0.45 : 0.4; // long enough to take in what follows the attack
+    io.play({ buffer: c.phrase.buffer, when, offset: c.t, dur: Math.min((c.phrase.duration - c.t) / rate, max, room), gain: (c.punch || c.gain) * cell.v ** 1.6 * (t.id === 'hat' ? 0.5 : 1), rate, decay: true });
     return;
   }
   const degs = t.id === 'chord' ? cell.degs : [cell.deg];
-  degs.forEach((deg, i) => {
+  const turn = t.cells.slice(0, n % steps).filter(Boolean).length; // which note of the loop this is
+  degs.forEach((deg) => {
     const main = cell.cut || t.sounds[0]; // a chord is always one sound, layered
     // an unpitched sound is treated as if it were the key note
     const base = main.pitch != null ? main.pitch : keyMidi(60);
     let target = keyMidi(base) + G.degToSemis(scale(), deg) + (cell.semi || 0);
     if (t.id === 'bass') target -= base > 52 ? 12 : 0;
-    if (t.id === 'chord') while (target - base > 9) target -= 12; // keep chords close to the sound's own pitch
+    // the note moved by octaves until it is within half an octave of a pitch: sounds stay near where they were recorded
+    const near = (own) => own + ((((target - own + 6) % 12) + 12) % 12) - 6;
     let c = main;
-    if (!cell.cut && t.id !== 'chord' && t.sounds.length > 1) {
-      if (main.pitch != null) c = t.sounds.reduce((best, x) => (Math.abs(x.pitch - target) < Math.abs(best.pitch - target) ? x : best)); // the piece that needs the least shifting
-      else c = t.sounds[t.cells.slice(0, n % steps).filter(Boolean).length % t.sounds.length]; // its pieces in turn, the same each time round
+    if (t.id === 'chord') target = near(base);
+    else if (!cell.cut && t.sounds.length > 1) {
+      if (main.pitch == null) c = t.sounds[turn % t.sounds.length]; // its pieces in turn, the same each time round
+      else if (t.id === 'bass') c = t.sounds.reduce((best, x) => (Math.abs(x.pitch - target) < Math.abs(best.pitch - target) ? x : best));
+      else if (!cell.ev && turn % 4 === 3) c = t.sounds[turn % t.sounds.length]; // every fourth note of the melody: whichever piece is next
+      else c = t.sounds.reduce((best, x) => (Math.abs(near(x.pitch) - x.pitch) < Math.abs(near(best.pitch) - best.pitch) ? x : best)); // the piece that needs the least shifting
     }
     const own = c.pitch != null ? c.pitch : keyMidi(60);
+    if (t.id === 'lead' && !cell.ev) { // (a solo keeps its shape)
+      target = near(own);
+      if (Math.abs(target - own) <= 1) target = own; // close enough: played just as it was recorded
+    }
     const rate = Math.max(0.25, Math.min(4, 2 ** ((target - own) / 12)));
-    // a chord plays its held note with a little of whatever comes before and after it
-    const from = t.id === 'chord' ? Math.max(c.t, c.held.t - 0.12) : c.t, end = t.id === 'chord' ? c.held.t + c.held.dur + 0.2 : c.t + c.dur;
+    // More of the recording than the note strictly needs. A chord starts at the sound's own attack
+    // and rings on after its held note; bass and melody notes run on into whatever came next.
+    let from = c.t, end = c.phrase.duration, want = cell.len * sd * (cell.len >= 2 ? 1.7 : 1.25);
+    if (t.id === 'chord') {
+      if (c.held.t - c.t > 0.4) from = c.held.t - 0.3;
+      end = c.held.t + c.held.dur + 0.6;
+      want = Math.max(cell.len * sd * 2.2, 0.7);
+    }
     io.play({
       buffer: c.phrase.buffer, when, offset: from, rate,
-      dur: Math.min((end - from) / rate, cell.len * sd * (t.id === 'chord' ? 1.6 : 1.05), room),
+      dur: Math.min((end - from) / rate, want, room),
       gain: c.gain * cell.v ** 1.6 * (t.id === 'chord' ? 0.4 : t.id === 'bass' ? 0.9 : 0.75),
       scoop: S.bends ? cell.scoop : 0, fall: S.bends ? cell.fall : 0,
     });
   });
+}
+// One piece of a recording played by an event (the sample event), forwards or backwards.
+function shot(sh, when) {
+  const p = sh.p, sd = stepDur(), rate = sh.rate || 1, dur = sh.dur ?? sh.len * sd;
+  let buffer = p.buffer, offset = sh.at;
+  if (sh.rev) {
+    if (!p.rev) { p.rev = io.ctx.createBuffer(1, p.buffer.length, io.sr); p.rev.copyToChannel(Float32Array.from(p.buffer.getChannelData(0)).reverse(), 0); }
+    buffer = p.rev;
+    offset = Math.max(0, p.duration - (sh.at + dur * rate));
+  }
+  const level = Math.min(3, 0.45 / Math.max(0.05, p.peak || 0.3));
+  io.play({ buffer, when: when + (sh.delay || 0) * sd, offset, dur, rate, gain: level * (sh.v || 1), scoop: sh.scoop || 0, fall: sh.fall || 0 });
 }
 function setTempo(bpm) {
   S.bpm = Math.max(50, Math.min(180, Math.round(bpm)));
@@ -791,7 +865,7 @@ function draw() {
     g.fillStyle = now - t.flash < 1200 ? '#FFD479' : '#C9D0DD';
     g.textAlign = 'left';
     g.fillText(t.name, 0, y + h / 2 - 6);
-    t.sounds.forEach((c, i) => { g.fillStyle = hue(c.phrase); g.fillRect(i * 13, y + h / 2 + 4, 10, 6); });
+    t.sounds.slice(0, 4).forEach((c, i) => { g.fillStyle = hue(c.phrase); g.fillRect(i * 13, y + h / 2 + 4, 10, 6); });
     g.fillStyle = '#8E97A8'; g.font = '11px Inter, system-ui, sans-serif';
     if (off) g.fillText('off', t.sounds.length * 13 + 2, y + h / 2 + 7);
     else if (!t.sounds.length && bank.length) { g.fillText('hold a', 0, y + h / 2 + 8); g.fillText('note', 0, y + h / 2 + 20); }
