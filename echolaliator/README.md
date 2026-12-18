@@ -121,3 +121,11 @@ onto pitches the sound was recorded at. Every hit plays more of the recording
 than it needs: drums run on past their attack, bass and melody notes run on
 into whatever came next, and a chord starts at the sound's own attack and
 rings on after its held note.
+
+**Chords (looper).** A chord pattern has a main shape of two to five notes
+(fifths, shells, triads plain and open and suspended, sevenths, sixths, added
+ninths, stacked fourths, now and then a cluster) and a second colour. Each
+chord takes the inversion nearest the one before it. From hit to hit the
+voicing drops a note, turns over, takes the other colour or gains a note,
+and some patterns roll their chords like a strum. The more notes, the quieter
+each one. Voicings and rhythm are rewritten as one of the changes over time.

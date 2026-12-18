@@ -115,11 +115,61 @@ export function genBass(steps, o, h, n) {
   return cells;
 }
 const STABS = [[[0], [0, 10], [4, 12]], [[0, 6], [0, 3, 6], [2, 6, 10, 14], [0, 6, 12]], [[0, 3, 6, 10, 12], [2, 5, 8, 11, 14], [0, 2, 6, 8, 10, 14]]];
-export function genChords(steps, o, h) {
-  const rhythm = any(STABS[o.density]), cells = empty(steps), long = chance(0.4);
+// Chord shapes, as scale steps above the root, by number of notes. In a
+// seven-note scale: fifths and shells, triads (plain, open, suspended,
+// rootless), sevenths, sixths, added ninths, stacked fourths, ninths; and
+// clusters of neighbouring notes. Five-note scales get shapes of their own.
+const SHAPES7 = {
+  2: [[0, 4], [0, 2], [2, 6], [0, 7]],
+  3: [[0, 2, 4], [0, 2, 4], [0, 4, 9], [0, 1, 4], [0, 3, 4], [2, 4, 6], [0, 4, 6]],
+  4: [[0, 2, 4, 6], [0, 2, 4, 8], [0, 2, 4, 5], [0, 3, 6, 9], [0, 4, 6, 9]],
+  5: [[0, 2, 4, 6, 8], [0, 3, 6, 9, 11], [0, 4, 6, 8, 9]],
+  cluster: [[0, 1, 2], [0, 1, 2, 3], [1, 2, 3], [0, 1, 4, 5]],
+};
+const SHAPES5 = {
+  2: [[0, 2], [0, 3], [0, 5]],
+  3: [[0, 2, 4], [0, 2, 3], [0, 3, 5], [0, 1, 3]],
+  4: [[0, 2, 3, 5], [0, 1, 2, 4], [0, 2, 4, 7]],
+  5: [[0, 1, 2, 3, 4], [0, 2, 4, 5, 7]],
+  cluster: [[0, 1, 2], [0, 1, 2, 3]],
+};
+const mean = (a) => a.reduce((x, y) => x + y, 0) / a.length;
+// A shape on a root, in whichever inversion and octave sits closest to the
+// chord before it, so the notes move as little as they can from chord to chord.
+function voicing(shape, root, n, prev) {
+  const aim = prev ? mean(prev) : 3;
+  let best = null, err = Infinity;
+  for (let inv = 0; inv < shape.length; inv++) for (const o of [-1, 0, 1]) {
+    const v = shape.map((d, i) => root + d + (i < inv ? n : 0) + o * n).sort((x, y) => x - y);
+    const e = Math.abs(mean(v) - aim) + (prev ? 0 : rnd() * 2);
+    if (e < err) { err = e; best = v; }
+  }
+  return best;
+}
+// Chords: a rhythm of stabs, each one a voicing. A pattern has a main shape
+// (two to five notes, now and then a cluster) and a second colour; from hit
+// to hit the voicing loses its bottom or top note, turns over, takes the
+// other colour or gains a note. Some patterns roll their chords like a strum.
+export function genChords(steps, o, h, n) {
+  const rhythm = any(STABS[o.density]), cells = empty(steps), long = chance(0.4), S = n === 5 ? SHAPES5 : SHAPES7;
+  const main = chance(0.15) ? any(S.cluster) : any(S[any([2, 3, 3, 3, 4, 4, 5])]), other = any(S[any([2, 3, 4])]);
+  const roll = chance(0.3) ? any([0.012, 0.02, 0.035]) : 0;
+  const base = new Map(); // one voicing per chord of the progression
+  let prev = null;
   for (let b = 0; b < steps / 16; b++) rhythm.forEach((s, i) => {
-    const at = b * 16 + s, next = i + 1 < rhythm.length ? rhythm[i + 1] : 16;
-    cells[at] = { v: o.dynamics ? (i === 0 ? 0.8 : 0.55) : 0.7, len: Math.min(long ? 6 : 2, next - s), degs: triad(rootAt(h, at)) };
+    const at = b * 16 + s, root = rootAt(h, at), next = i + 1 < rhythm.length ? rhythm[i + 1] : 16;
+    if (!base.has(root)) base.set(root, voicing(main, root, n, prev));
+    const v = prev = base.get(root), r = i > 0 || b > 0 ? rnd() : 1;
+    let degs = v;
+    if (r < 0.14) degs = v.slice(1); // without its lowest note
+    else if (r < 0.26) degs = v.slice(0, -1); // without its highest
+    else if (r < 0.38) degs = [...v.slice(1), v[0] + n]; // turned over: the bottom note goes on top
+    else if (r < 0.48) degs = voicing(other, root, n, v); // the other colour
+    else if (r < 0.55) degs = [...v, v[v.length - 1] + 2]; // one more note on top
+    if (degs.length < 2) degs = v;
+    const cell = { v: o.dynamics ? (i === 0 ? 0.85 : 0.42 + rnd() * 0.3) : 0.65, len: Math.min(long ? 6 : 2, next - s), degs };
+    if (roll && chance(0.7)) cell.roll = roll;
+    cells[at] = cell;
   });
   return cells;
 }

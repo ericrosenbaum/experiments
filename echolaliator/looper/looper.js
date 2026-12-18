@@ -151,7 +151,7 @@ function write(t, how) {
   else if (t.id === 'snare') t.cells = G.genSnare(steps, feel());
   else if (t.id === 'hat') t.cells = G.genHat(steps, feel());
   else if (t.id === 'bass') t.cells = G.genBass(steps, feel(), harmony, n);
-  else if (t.id === 'chord') t.cells = G.genChords(steps, feel(), harmony);
+  else if (t.id === 'chord') t.cells = G.genChords(steps, feel(), harmony, n);
   else if (how && how.tune) { t.cells = G.leadFromTune(how.tune, steps, stepDur(), keyMidi(60), scale()); t.tuneOf = how.from; }
   else {
     t.cells = G.genLead(steps, feel(), harmony, n, S.bends); t.tuneOf = null;
@@ -245,6 +245,7 @@ const CHANGES = [
     newHarmony(); write(T.bass); write(T.chord);
     return 'New chords, and a bass line to go with them.';
   } },
+  { w: 2, name: 'voicing', ok: () => S.chord && T.chord.sounds.length > 0, run() { write(T.chord); return 'The chords are voiced a new way, in a new rhythm.'; } },
   { w: 1, name: 'bass', ok: () => S.bass, run() { write(T.bass); return 'New bass line.'; } },
 ];
 function change() {
@@ -602,7 +603,27 @@ function sound(t, cell, when, n) {
     io.play({ buffer: c.phrase.buffer, when, offset: c.t, dur: Math.min((c.phrase.duration - c.t) / rate, max, room), gain: (c.punch || c.gain) * cell.v ** 1.6 * (t.id === 'hat' ? 0.5 : 1), rate, decay: true });
     return;
   }
-  const degs = t.id === 'chord' ? cell.degs : [cell.deg];
+  if (t.id === 'chord') {
+    // One sound layered at each note of the voicing. The whole voicing is moved by octaves to
+    // sit around the pitch the sound was recorded at; the more notes, the quieter each one.
+    const c = cell.cut || t.sounds[0], own = c.pitch != null ? c.pitch : keyMidi(60), k = cell.degs.length;
+    const semis = cell.degs.map((d) => keyMidi(own) + G.degToSemis(scale(), d));
+    const lift = 12 * Math.round((own - semis.reduce((a, b) => a + b, 0) / k) / 12);
+    const from = c.held.t - c.t > 0.4 ? c.held.t - 0.3 : c.t, end = c.held.t + c.held.dur + 0.6; // from its own attack, ringing on after the held note
+    semis.forEach((x, i) => {
+      let target = x + lift;
+      while (target - own > 12) target -= 12;
+      while (own - target > 12) target += 12;
+      const rate = 2 ** ((target - own) / 12);
+      io.play({
+        buffer: c.phrase.buffer, when: when + i * (cell.roll || 0), offset: from, rate,
+        dur: Math.min((end - from) / rate, Math.max(cell.len * sd * 1.8, 0.5), room),
+        gain: (c.gain * cell.v ** 1.6 * 0.55 * (i === 0 || i === k - 1 ? 1 : 0.8)) / Math.sqrt(k),
+      });
+    });
+    return;
+  }
+  const degs = [cell.deg];
   const turn = t.cells.slice(0, n % steps).filter(Boolean).length; // which note of the loop this is
   degs.forEach((deg) => {
     const main = cell.cut || t.sounds[0]; // a chord is always one sound, layered
@@ -613,8 +634,7 @@ function sound(t, cell, when, n) {
     // the note moved by octaves until it is within half an octave of a pitch: sounds stay near where they were recorded
     const near = (own) => own + ((((target - own + 6) % 12) + 12) % 12) - 6;
     let c = main;
-    if (t.id === 'chord') target = near(base);
-    else if (!cell.cut && t.sounds.length > 1) {
+    if (!cell.cut && t.sounds.length > 1) {
       if (main.pitch == null) c = t.sounds[turn % t.sounds.length]; // its pieces in turn, the same each time round
       else if (t.id === 'bass') c = t.sounds.reduce((best, x) => (Math.abs(x.pitch - target) < Math.abs(best.pitch - target) ? x : best));
       else if (!cell.ev && turn % 4 === 3) c = t.sounds[turn % t.sounds.length]; // every fourth note of the melody: whichever piece is next
@@ -628,16 +648,11 @@ function sound(t, cell, when, n) {
     const rate = Math.max(0.25, Math.min(4, 2 ** ((target - own) / 12)));
     // More of the recording than the note strictly needs. A chord starts at the sound's own attack
     // and rings on after its held note; bass and melody notes run on into whatever came next.
-    let from = c.t, end = c.phrase.duration, want = cell.len * sd * (cell.len >= 2 ? 1.7 : 1.25);
-    if (t.id === 'chord') {
-      if (c.held.t - c.t > 0.4) from = c.held.t - 0.3;
-      end = c.held.t + c.held.dur + 0.6;
-      want = Math.max(cell.len * sd * 2.2, 0.7);
-    }
+    const from = c.t, end = c.phrase.duration, want = cell.len * sd * (cell.len >= 2 ? 1.7 : 1.25);
     io.play({
       buffer: c.phrase.buffer, when, offset: from, rate,
       dur: Math.min((end - from) / rate, want, room),
-      gain: c.gain * cell.v ** 1.6 * (t.id === 'chord' ? 0.4 : t.id === 'bass' ? 0.9 : 0.75),
+      gain: c.gain * cell.v ** 1.6 * (t.id === 'bass' ? 0.9 : 0.75),
       scoop: S.bends ? cell.scoop : 0, fall: S.bends ? cell.fall : 0,
     });
   });
