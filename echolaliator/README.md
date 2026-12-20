@@ -9,7 +9,7 @@ There are three versions, each at its own address:
 | Address | What it is |
 |---|---|
 | `/` | The first version, everything in one place: answering modes you pick, loops, speech, memory files. |
-| `chat/` | You make a sound, it makes a sound. It picks how to answer from the kind of sound you made, says why, and answers on your beat when it finds one. No loops, no speech recognition. |
+| `chat/` | You make a sound, it makes a sound. It hears each sound as an envelope shape and a string of syllables, and answers for about as long as you did by playing with them: rearranging, imitating, mocking, stuttering, glitching, talking gibberish. Words are recognised in the background and turn up in later answers, sometimes as a quotation about language. |
 | `looper/` | Headphones on. Every sound goes into a bank, is cut into notes, and is worked into a loop that never stops: drums with accents and ghost notes, bass, chords, a melody. |
 
 No build step: open `index.html` from any static server (the microphone needs
@@ -49,7 +49,7 @@ adds it to what is already there.
 
 ## The chat and the looper
 
-Both are built from the pieces in `shared/` plus `analysis.js` and (chat only) `clap.js`.
+Both are built from the pieces in `shared/` plus `analysis.js`.
 
 | File | What is in it |
 |---|---|
@@ -57,7 +57,12 @@ Both are built from the pieces in `shared/` plus `analysis.js` and (chat only) `
 | `shared/tap-worklet.js` | microphone chunks stamped with their audio-clock time |
 | `shared/segmenter.js` | the level gate that cuts the microphone into phrases |
 | `shared/phrase.js` | a recording plus its measurements, its `cuts` (one per note, tightened to the attack) and its `tune` |
-| `chat/chat.js` | the moves (`MOVES`), the rule that picks one (`choose`), playback, the conversation |
+| `chat/chat.js` | the microphone, the conversation on screen, playback |
+| `chat/syllables.js` | a recording as an envelope shape and a sequence of syllables (`syllabify`) |
+| `chat/moves.js` | the ways of answering, and the rule that picks one (`choose`) |
+| `chat/render.js` | a plan (pieces of recordings, each shifted, bent, reversed or crushed) made into samples |
+| `chat/quotes.js` | the quotations, and a syllable counter for English words |
+| `chat/words.js`, `chat/words-worker.js` | speech recognition in a worker (Whisper tiny, via transformers.js) |
 | `chat/pulse.js` | finding a beat in your onsets (`fitGrid`, `Pulse`) and measuring the round trip (`findLag`) |
 | `looper/pattern.js` | pattern generators: drums, bass, chords, melodies, sung tunes laid on the grid, fills and solos |
 | `looper/looper.js` | casting sounds to parts, the scheduler, changes over time, events, the bank and the grid |
@@ -68,8 +73,46 @@ trip (output delay plus input delay). Without headphones it measures that by
 listening for its own answer in the microphone; with headphones, or with echo
 cancellation on (iOS), it can only use the browser's estimate.
 
-**The model (chat).** CLAP loads when the page opens. It is used only for the
-occasional "By ear" answer, and only if it is quick enough on the device.
+**What it hears (chat).** `syllabify` follows the level in 5 ms steps. Where
+it falls silent is a *gap* (under a quarter of a second) or a *pause*. The
+sounding stretches are cut at attacks, at brief dips in level, where a pitch
+starts or stops, and at changes of note; anything over half a second is taken
+in pieces. A syllable with a clear pitch for at least half its length is a
+*tone* (with its pitch and whether it rises, falls or stays level). The rest
+are noise: *tick* (short, bright), *thud* (short, dark), *hiss* (long, bright)
+or *rumble* (long, dark). The envelope of the whole recording gets one word:
+blip, struck, swelling, steady, arched, rippling or bursts. Both are shown
+under each of your sounds.
+
+**How it answers (chat).** Every answer is made only of your recordings and
+lasts about as long as the sound it answers.
+
+| Move | What it does |
+|---|---|
+| Imitation | your sound made again from pieces of older sounds: for each syllable the most similar piece (kind, pitch, length, brightness), at your times and loudness |
+| Rearranged | your own syllables in another order; the silences stay put |
+| Spliced | every other syllable swapped for one from another sound, or the front of yours with the back of another |
+| Mockery | your sound with all of it, or more often part of it, one to three semitones too high or low |
+| A question? | your sound sliding up at the end; if yours already went up, it comes back down as an answer |
+| Stutter | one syllable caught and repeated two to four times before the rest |
+| Glitch | bits stuck repeating, backwards, crushed, skipping, slowing down or missing |
+| Gibberish | a sentence in no language: syllables from many sounds grouped into words, a short noise sometimes leading into a tone, sinking in pitch, loud and soft where your sound was |
+| Your words | words you have said at different times, put in an order of its own |
+| A quotation | a short quotation about language (`quotes.js`), whole or from some word on so that it fits: your recording of a word where you have said it, and otherwise a made-up word with one of your syllables per syllable, the same made-up word each time |
+
+`choose` weighs the moves by the shape and the sequence (a blip or a struck
+sound leans towards stutter and glitch, a steady or swelling one towards a
+question or mockery, bursts towards imitation and rearranging, speech-like
+sequences towards gibberish, words and quotations) and avoids repeating
+itself. Three times in ten, the end of an answer is also bent up into a
+question or put a few semitones out.
+
+**Words (chat).** After an answer has started, the recording (if it has a
+tone in it) is queued for the recogniser, which runs in a worker and sends
+back words with times. Nothing waits for it. The words appear under your
+sound when they arrive and are there for later answers. The model is about
+70 MB and is downloaded once, on the first Start; it can be switched off in
+Settings.
 
 **Hearing a new sound straight away (looper).** The scheduler reads each step
 about a tenth of a second before it sounds, so a part recast to a new sound
