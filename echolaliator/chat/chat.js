@@ -11,6 +11,7 @@ import { makePhrase, pitchColor } from '../shared/phrase.js';
 import { Pulse, rises, findLag } from './pulse.js';
 import { syllabify, isSound, sequenceText } from './syllables.js';
 import { makeMoves, newState } from './moves.js';
+import { makeSpeaker, asText } from './sentences.js';
 import { render, planBars } from './render.js';
 import { createWords } from './words.js';
 
@@ -32,7 +33,10 @@ const save = () => localStorage.setItem(STORE, JSON.stringify(S));
 const bank = [];
 const pulse = new Pulse();
 let seg = null, started = false;
-const moves = makeMoves(), memory = newState();
+// the words its sentences are made from: fetched once, and until they arrive it answers without them
+let speaker = null;
+fetch(new URL('./lexicon-en.json', import.meta.url)).then((r) => r.json()).then((lex) => { speaker = makeSpeaker(lex); }).catch(() => {});
+const moves = makeMoves(Math.random, () => speaker), memory = newState();
 let speakFrom = 0, speakUntil = 0; // audio-clock times of the answer now playing
 let roundTrip = 0.08, measured = false;
 const lags = [];
@@ -151,7 +155,7 @@ function speak(plan, meta, again) {
   if (again) { if (plan.turn) anim = { wave: plan.turn.waveEl, from: start, to: speakUntil }; return; }
   // from the end of your sound to the start of its answer, as heard in the room
   const gap = start - meta.tEnd + roundTrip;
-  const t = addTurn({ who: 'it', label: plan.label, bars: plan.bars, note: plan.why, text: plan.text, quote: plan.quote,
+  const t = addTurn({ who: 'it', label: plan.label, bars: plan.bars, note: plan.why, text: plan.text, said: plan.said,
     meta: `${gap.toFixed(2)} s after you${onBeat ? ', on the beat' : ''} · ${plan.total.toFixed(1)} s for your ${plan.length.toFixed(1)} s`, replay: () => speak(plan, null, true) });
   plan.turn = t;
   anim = { wave: t.waveEl, from: start, to: speakUntil };
@@ -189,7 +193,7 @@ function barEl(b, height) {
   else if (b.n) s.className = 'noisy';
   return s;
 }
-function addTurn({ who, label, bars, note, meta, replay, text, quote }) {
+function addTurn({ who, label, bars, note, meta, replay, text, said }) {
   const t = el('div', 'turn ' + who);
   const b = el('button', 'bubble');
   b.setAttribute('aria-label', (who === 'you' ? 'Your sound' : 'Its answer') + ': play again');
@@ -203,11 +207,11 @@ function addTurn({ who, label, bars, note, meta, replay, text, quote }) {
   n.append(note);
   t.append(b);
   if (text) t.append(el('p', 'said', `“${text}”`));
-  if (quote) {
+  if (said) {
     // the words it had recordings of are marked; the rest it made up
-    const line = el('p', 'said', quote.partial ? '“… ' : '“');
-    quote.words.forEach((w, i) => line.append(i ? ' ' : '', w.own ? el('b', '', w.text) : w.text));
-    line.append('” ', el('span', 'by', quote.by));
+    const line = el('p', 'said', '“');
+    asText(said.map((x) => ({ w: x.text, after: x.after }))).split(' ').forEach((w, i) => line.append(i ? ' ' : '', said[i].own ? el('b', '', w) : w));
+    line.append('”');
     t.append(line);
   }
   t.append(n);
