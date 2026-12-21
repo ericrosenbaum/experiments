@@ -147,3 +147,11 @@ stop. The bank, the grid and every setting are behind the settings button.
 while, so it is kept back until it is two seconds long or has three notes in
 it; sounds made meanwhile are joined on. If nothing more comes for five
 seconds it makes do with what it has.
+
+**How busy (looper).** Five levels: Bare, Sparser, Sparse (the default),
+Medium, Busy. The two sparsest are the sparse pattern with most of its notes
+taken out: two notes a bar per drum and melody and one held bass note and
+chord at Sparser; one note a bar at Bare. The default tempo is 100.
+
+**Crazy solo accents (looper).** The crazy solo plays its accented and held
+notes with a second sound, from a different recording when there is one.

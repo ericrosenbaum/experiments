@@ -24,7 +24,7 @@ const chance = (p) => Math.random() < p;
 
 // ---------- settings: every one of these is a button on screen ----------
 const CHOICES = [
-  { key: 'density', label: 'How busy', opts: ['Sparse', 'Medium', 'Busy'], redo: true },
+  { key: 'density', label: 'How busy', opts: ['Bare', 'Sparser', 'Sparse', 'Medium', 'Busy'], redo: true },
   { key: 'dynamics', label: 'Loud and soft', opts: ['Flat', 'Accents', 'Funky'], redo: true },
   { key: 'swing', label: 'Swing', opts: ['Off', 'Light', 'Heavy'] },
   { key: 'evolve', label: 'Changes by itself', opts: ['Never', 'Slowly', 'Often', 'Constantly'] },
@@ -41,14 +41,19 @@ const SWITCHES = [
   { key: 'bends', label: 'Pitch bends' },
   { key: 'borrow', label: 'Borrow tunes I sing' },
 ];
-const DEFAULTS = { mode: 'speaker', margin: 12, bpm: 96, density: 1, dynamics: 2, swing: 0, evolve: 2, events: 1, fills: 2, gaps: 3, scale: 0, bars: 1, bass: true, chord: true, lead: true, bends: true, borrow: true };
+const DEFAULTS = { mode: 'speaker', margin: 12, v: 2, bpm: 100, density: 2, dynamics: 2, swing: 0, evolve: 2, events: 1, fills: 2, gaps: 3, scale: 0, bars: 1, bass: true, chord: true, lead: true, bends: true, borrow: true };
 const STORE = 'echolaliator-looper-v1';
 // A chord is one sound layered at several pitches, so that sound has to have
 // a held note in it: a fifth of a second or more, mostly pitched, not
 // wandering far. Whatever comes just before and after the held part is
 // played too, so chords can be a little strange.
 const chordable = (c) => !!c.held && c.held.dur >= 0.2 && c.held.solid >= 0.7 && c.held.wobble <= 0.6;
-const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem(STORE) || '{}'));
+const stored = JSON.parse(localStorage.getItem(STORE) || '{}');
+if (stored.density != null && !stored.v) { // saved before there were five levels of busy: move it up, and what was left at the old defaults goes to the new ones
+  stored.density = stored.density === 1 ? DEFAULTS.density : stored.density + 2;
+  if (stored.bpm === 96) stored.bpm = DEFAULTS.bpm;
+}
+const S = Object.assign({}, DEFAULTS, stored, { v: 2 });
 const save = () => localStorage.setItem(STORE, JSON.stringify(S));
 const SWING = [0, 0.16, 0.33]; // how late the off sixteenths are, in steps
 const EVOLVE_BARS = [0, 8, 2, 1]; // bars between changes
@@ -71,7 +76,22 @@ let seg = null, levelDb = -100, selected = null;
 
 let io = createAudioIO({ headphones: S.mode === 'headphones', onChunk });
 const scale = () => G.SCALES[Object.keys(G.SCALES)[S.scale]];
-const feel = () => ({ density: S.density, dynamics: S.dynamics });
+// The patterns are written at three levels of busy; the two sparsest settings
+// are the sparse pattern with most of its notes taken out again.
+const feel = () => ({ density: Math.max(0, S.density - 2), dynamics: S.dynamics });
+const KEEP = { kick: [2, 1], snare: [2, 1], hat: [2, 1], bass: [1, 1], chord: [1, 1], lead: [2, 1] }; // notes left in each bar: Sparser, Bare
+function spare(t) {
+  const level = 2 - S.density;
+  if (level < 1) return;
+  const want = (c, b) => c.v + (t.id === 'snare' ? (b === 12 ? 1 : b === 4 ? 0.5 : 0) : (b === 0 ? 1 : b % 4 === 0 ? 0.2 : 0));
+  for (let bar = 0; bar < steps; bar += 16) {
+    const hits = [...Array(16).keys()].filter((b) => t.cells[bar + b]).sort((x, y) => want(t.cells[bar + y], y) - want(t.cells[bar + x], x));
+    // at the barest, bass, chords and melody play in the first bar only
+    const keep = level === 2 && bar > 0 && ['bass', 'chord', 'lead'].includes(t.id) ? 0 : KEEP[t.id][level - 1];
+    for (const b of hits.slice(keep)) t.cells[bar + b] = null;
+    if (t.id === 'bass' || t.id === 'chord') for (const b of hits.slice(0, keep)) t.cells[bar + b].len = Math.max(t.cells[bar + b].len, 6); // what is left is held
+  }
+}
 const stepDur = () => 60 / S.bpm / 4;
 const pool = () => bank.flatMap((p) => p.cuts);
 const enabled = (t) => t.drum || S[t.id];
@@ -166,6 +186,7 @@ function write(t, how) {
       if (Math.abs(d - c.deg) <= 2) c.deg = d;
     }
   }
+  if (!(how && how.tune)) spare(t);
   t.flash = performance.now();
 }
 function newHarmony() { harmony = G.genHarmony(steps, scale().length); }
@@ -446,12 +467,22 @@ function solo(asked, wild = false) {
   if (!over.length && band.length && chance(0.8)) over.push(any(band));
   const thin = pared(over);
   begin({ name: wild ? 'wild' : 'solo' });
-  for (const [o, cell] of G.genSolo(total, harmony, steps, scale().length, S.bends, wild, B % steps)) T.lead.once.set(B + o, { ...cell, ev: true });
+  // the crazy one has a second sound for its accents: from another recording if there is one
+  let accent = null;
+  if (wild) {
+    const mine = T.lead.sounds[0], pitched = (c) => (c.pitch != null ? 0 : 1);
+    const others = bank.flatMap((p) => p.cuts).filter((c) => !T.lead.sounds.includes(c) && c.dur >= 0.06);
+    accent = others.sort((a, b) => (a.phrase === mine.phrase) - (b.phrase === mine.phrase) || pitched(a) - pitched(b) || Math.random() - 0.5)[0] || null;
+  }
+  for (const [o, cell] of G.genSolo(total, harmony, steps, scale().length, S.bends, wild, B % steps)) {
+    const hit = accent && !cell.then && (cell.v >= 0.93 || cell.len >= 2);
+    T.lead.once.set(B + o, { ...cell, ev: true, ...(hit ? { cut: accent, v: 1 } : {}) });
+  }
   at(B, (e) => {
     e.off = ALL();
     e.thin = thin;
     T.lead.flash = performance.now();
-    say(`${wild ? 'Crazy solo: the melody tears about' : 'Solo break: the melody improvises'} for ${loops} loops, ${over.length ? `over a pared-down ${over.map((t) => t.name.toLowerCase()).join(', ')}` : 'alone'}.`);
+    say(`${wild ? 'Crazy solo: the melody tears about' : 'Solo break: the melody improvises'} for ${loops} loops${accent ? `, with ${num(accent.phrase)} for the accents` : ''}, ${over.length ? `over a pared-down ${over.map((t) => t.name.toLowerCase()).join(', ')}` : 'alone'}.`);
   });
   at(B + total, () => say('The band is back.'));
 }
