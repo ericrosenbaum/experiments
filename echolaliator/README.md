@@ -9,7 +9,7 @@ There are three versions, each at its own address:
 | Address | What it is |
 |---|---|
 | `/` | The first version, everything in one place: answering modes you pick, loops, speech, memory files. |
-| `chat/` | You make a sound, it makes a sound. It picks how to answer from the kind of sound you made, says why, and answers on your beat when it finds one. No loops, no speech recognition. |
+| `chat/` | You make a sound, it makes a sound. It hears each sound as an envelope shape and a string of syllables, and answers for about as long as you did, nearly always with a sentence of its own: a random first-person sentence said in words built from your syllables, or in your own voice for words it has heard you say. Now and then it plays with your sound instead: rearranging, imitating, mocking, stuttering, glitching. |
 | `looper/` | Headphones on. Every sound goes into a bank, is cut into notes, and is worked into a loop that never stops: drums with accents and ghost notes, bass, chords, a melody. |
 
 No build step: open `index.html` from any static server (the microphone needs
@@ -49,7 +49,7 @@ adds it to what is already there.
 
 ## The chat and the looper
 
-Both are built from the pieces in `shared/` plus `analysis.js` and (chat only) `clap.js`.
+Both are built from the pieces in `shared/` plus `analysis.js`.
 
 | File | What is in it |
 |---|---|
@@ -57,7 +57,13 @@ Both are built from the pieces in `shared/` plus `analysis.js` and (chat only) `
 | `shared/tap-worklet.js` | microphone chunks stamped with their audio-clock time |
 | `shared/segmenter.js` | the level gate that cuts the microphone into phrases |
 | `shared/phrase.js` | a recording plus its measurements, its `cuts` (one per note, tightened to the attack) and its `tune` |
-| `chat/chat.js` | the moves (`MOVES`), the rule that picks one (`choose`), playback, the conversation |
+| `chat/chat.js` | the microphone, the conversation on screen, playback |
+| `chat/syllables.js` | a recording as an envelope shape and a sequence of syllables (`syllabify`) |
+| `chat/moves.js` | the ways of answering, and the rule that picks one (`choose`) |
+| `chat/render.js` | a plan (pieces of recordings, each shifted, bent, reversed or crushed) made into samples |
+| `chat/sentences.js` | the first-person grammar and the sentence generator (`makeSpeaker`) |
+| `chat/lexicon-en.json` | about 10,000 English nouns, verbs, adjectives and adverbs, built by `tools/build-lexicon.mjs` |
+| `chat/words.js`, `chat/words-worker.js` | speech recognition in a worker (Whisper tiny, via transformers.js) |
 | `chat/pulse.js` | finding a beat in your onsets (`fitGrid`, `Pulse`) and measuring the round trip (`findLag`) |
 | `looper/pattern.js` | pattern generators: drums, bass, chords, melodies, sung tunes laid on the grid, fills and solos |
 | `looper/looper.js` | casting sounds to parts, the scheduler, changes over time, events, the bank and the grid |
@@ -68,8 +74,70 @@ trip (output delay plus input delay). Without headphones it measures that by
 listening for its own answer in the microphone; with headphones, or with echo
 cancellation on (iOS), it can only use the browser's estimate.
 
-**The model (chat).** CLAP loads when the page opens. It is used only for the
-occasional "By ear" answer, and only if it is quick enough on the device.
+**What it hears (chat).** `syllabify` follows the level in 5 ms steps. Where
+it falls silent is a *gap* (under a quarter of a second) or a *pause*. The
+sounding stretches are cut at attacks, at brief dips in level, where a pitch
+starts or stops, and at changes of note; anything over half a second is taken
+in pieces. A syllable with a clear pitch for at least half its length is a
+*tone* (with its pitch and whether it rises, falls or stays level). The rest
+are noise: *tick* (short, bright), *thud* (short, dark), *hiss* (long, bright)
+or *rumble* (long, dark). The envelope of the whole recording gets one word:
+blip, struck, swelling, steady, arched, rippling or bursts. Both are shown
+under each of your sounds.
+
+**How it answers (chat).** Every answer is made only of your recordings and
+lasts about as long as the sound it answers. About 85 times in 100 the answer
+is a sentence; otherwise it is one of the other moves in the table, weighted
+by the shape and the sequence of your sound (a blip or a struck sound leans
+towards stutter and glitch, a steady or swelling one towards a question or
+mockery, bursts towards imitation and rearranging). Three times in ten, the
+end of an answer is also bent up into a question or put a few semitones out.
+
+| Move | What it does |
+|---|---|
+| It says | a sentence of its own (below) |
+| Imitation | your sound made again from pieces of older sounds: for each syllable the most similar piece (kind, pitch, length, brightness), at your times and loudness |
+| Rearranged | your own syllables in another order; the silences stay put |
+| Spliced | every other syllable swapped for one from another sound, or the front of yours with the back of another |
+| Mockery | your sound with all of it, or more often part of it, one to three semitones too high or low |
+| A question? | your sound sliding up at the end; if yours already went up, it comes back down as an answer |
+| Stutter | one syllable caught and repeated two to four times before the rest |
+| Glitch | bits stuck repeating, backwards, crushed, skipping, slowing down or missing |
+| Gibberish | syllables from many sounds grouped into words, with no sentence behind them |
+| Your words | words you have said at different times, put in an order of its own |
+
+**Sentences (chat).** `sentences.js` holds a context-free grammar written in
+the first person ("I VP", "my N VP3", "when I VP, I VP", "why do I VP?" and
+so on). A sentence is made by expanding it at random, with rules that go
+deeper made less likely the deeper it already is. Its open slots are filled
+from `lexicon-en.json`. Verbs go only where they fit: one that takes an
+object, takes none, takes "that ...", or takes "to ...". Sixty sentences are
+tried and the one that would take closest to the length of your sound is
+kept (a very short sound gets "Me?" or "I adjust."; a long one gets two or
+three sentences). A word you have been heard to say is preferred for a slot
+it fits, and sentences with your words in them are favoured.
+
+To say the sentence, each word is your own recording of that word if there
+is one. Otherwise it is a made-up word: one of your syllables for each
+syllable of the English word, and the same made-up word every time that word
+comes round, so it builds up a vocabulary. The sentence falls at a full
+stop and rises at a question mark. The text is shown above the answer with
+your own words underlined.
+
+**The words (chat).** `tools/build-lexicon.mjs` builds the lexicon from
+WordNet 3.1 (Princeton University): every word that WordNet's tagged texts
+use as a noun, verb, adjective or adverb at least twice, which keeps the
+commoner ones (4,800 nouns, 2,400 verbs, 2,300 adjectives, 600 adverbs).
+Proper names, numbers and a list of offensive or upsetting words are left
+out. Verb frames come from WordNet; verb forms and plurals from the
+compromise library, at build time only.
+
+**Hearing words (chat).** After an answer has started, the recording (if it has a
+tone in it) is queued for the recogniser, which runs in a worker and sends
+back words with times. Nothing waits for it. The words appear under your
+sound when they arrive and are there for later answers. The model is about
+70 MB and is downloaded once, on the first Start; it can be switched off in
+Settings.
 
 **Hearing a new sound straight away (looper).** The scheduler reads each step
 about a tenth of a second before it sounds, so a part recast to a new sound

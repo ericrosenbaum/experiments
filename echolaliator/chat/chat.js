@@ -1,13 +1,19 @@
 // Echolaliator, chat version: you make a sound, it makes a sound.
-// It decides for itself how to answer (see `choose`), says why in a line
-// under each answer, and tries to find a beat you both can land on.
-import { noteName, detectPitch, hzToMidi } from '../analysis.js';
+// Each sound is described as an envelope shape and a sequence of syllables
+// (tones, noises, silences: see syllables.js). The answer is a playful
+// reworking of it, about as long as it was (see moves.js), and under each
+// answer it says what it did. Words are recognised in the background
+// (words.js) and used in later answers.
+import { detectPitch, hzToMidi } from '../analysis.js';
 import { createAudioIO } from '../shared/audio-io.js';
 import { Segmenter, rmsDb } from '../shared/segmenter.js';
 import { makePhrase, pitchColor } from '../shared/phrase.js';
 import { Pulse, rises, findLag } from './pulse.js';
-import { createClap, dot } from '../clap.js';
-import { FEEL_WORDS } from '../lexicon.js';
+import { syllabify, isSound, sequenceText } from './syllables.js';
+import { makeMoves, newState } from './moves.js';
+import { makeSpeaker, asText } from './sentences.js';
+import { render, planBars } from './render.js';
+import { createWords } from './words.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => {
@@ -16,11 +22,10 @@ const el = (tag, cls, text) => {
   if (text != null) e.textContent = text;
   return e;
 };
-const any = (a) => a[Math.floor(Math.random() * a.length)];
 const median = (a) => [...a].sort((x, y) => x - y)[a.length >> 1];
 
-const DEFAULTS = { threshold: -40, pause: 0.3, headphones: false, lock: true };
-const STORE = 'echolaliator-chat-v1';
+const DEFAULTS = { threshold: -40, pause: 0.3, headphones: false, lock: true, words: true };
+const STORE = 'echolaliator-chat-v2';
 const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem(STORE) || '{}'));
 const save = () => localStorage.setItem(STORE, JSON.stringify(S));
 
@@ -28,7 +33,10 @@ const save = () => localStorage.setItem(STORE, JSON.stringify(S));
 const bank = [];
 const pulse = new Pulse();
 let seg = null, started = false;
-let lastReply = null, prevHeard = null, streak = 0;
+// the words its sentences are made from: fetched once, and until they arrive it answers without them
+let speaker = null;
+fetch(new URL('./lexicon-en.json', import.meta.url)).then((r) => r.json()).then((lex) => { speaker = makeSpeaker(lex); }).catch(() => {});
+const moves = makeMoves(Math.random, () => speaker), memory = newState();
 let speakFrom = 0, speakUntil = 0; // audio-clock times of the answer now playing
 let roundTrip = 0.08, measured = false;
 const lags = [];
@@ -79,218 +87,60 @@ const segConfig = () => ({
   pause: S.lock && pulse.grid ? Math.max(S.pause, pulse.grid.beat * 0.9) : S.pause,
 });
 
-function kindOf(p) {
-  const n = p.cuts.length;
-  if (p.tune) return 'tune';
-  if (n >= 3) return 'rhythm';
-  if (p.duration < 0.5 && !(p.voiced > 0.5 && p.duration > 0.35)) return 'hit';
-  if (p.medPitch != null && p.voiced > 0.45) return 'note';
-  return p.duration > 2.5 ? 'long' : 'sound';
-}
-const heard = (p) => ({
-  hit: 'a short hit',
-  rhythm: `a rhythm, ${p.cuts.length} hits`,
-  tune: p.tune && `a tune: ${p.tune.slice(0, 6).map((n) => noteName(n.midi)).join(' ')}${p.tune.length > 6 ? ' …' : ''}`,
-  note: `a note, ${noteName(p.medPitch)}`,
-  long: `a long sound, ${p.duration.toFixed(1)} s`,
-  sound: `a sound, ${p.duration.toFixed(1)} s`,
-}[p.kind]);
+// ---------- a sound arrives ----------
+const SHAPES = { blip: 'A blip', struck: 'Struck, then dying away', swelling: 'Swelling', steady: 'Steady', arched: 'Rising and falling', rippling: 'Rippling', bursts: 'In bursts' };
 
-async function onPhrase(samples, meta) {
+function onPhrase(samples, meta) {
   const ctx = io.ctx;
   const p = makePhrase(samples, io.sr, ctx);
-  p.kind = kindOf(p);
+  p.samples = samples; p.sr = io.sr;
+  const d = syllabify(samples, io.sr, p, p.notes);
+  for (const s of d.syllables) s.phrase = p;
+  p.syl = d.syllables; p.sounds = p.syl.filter(isSound); p.shape = d.shape; p.env = d.env;
+  p.level = Math.max(1e-4, ...p.sounds.map((s) => s.peak));
+  p.words = [];
   bank.push(p);
   if (bank.length > 60) bank.shift();
-  embed(p);
   $('hero').hidden = true;
-  addTurn({ who: 'you', bars: p.bars, note: 'Heard ' + heard(p) + '.', replay: () => speak(whole(p), null, true) });
-
-  // does it repeat what you did last time?
-  streak = prevHeard && prevHeard.kind === p.kind && dist(prevHeard.vec, p.vec) < 0.14 && durDist(prevHeard, p) < 0.4 ? streak + 1 : 0;
-  prevHeard = p;
+  p.turn = addTurn({ who: 'you', label: SHAPES[p.shape], bars: p.bars, note: sequenceText(p.syl), replay: () => speak(p.whole || (p.whole = answer(moves.echo(p))), null, true) });
 
   if (S.lock) {
     const ev = pulse.add(p.cuts.map((c) => meta.t0 + c.t + c.attack - roundTrip), ctx.currentTime);
-    if (ev === 'locked') addSys(`Found your beat: ${Math.round(60 / pulse.grid.beat)} a minute. Its answers now land on it.`);
+    if (ev === 'locked') addSys(`Found your beat: ${Math.round(60 / pulse.grid.beat)} a minute. Its answers now start on it.`);
     else if (ev === 'lost') addSys('Lost the beat. Answering straight away again.');
   }
-  const plan = await choose(p);
+  const plan = answer(moves.choose(p, bank, memory));
+  plan.length = p.duration;
   speak(plan, meta);
+  listenForWords(p); // after the answer is on its way
 }
 
-// ---------- answering: the moves ----------
-// Each move returns a plan: { label, why, events, total, anchor } where
-// events are pieces of kept sounds ({ phrase, at, offset, dur, gain, rate })
-// and anchor is when the first attack falls, which is what lands on the beat.
-const AXES = ['energy', 'speed', 'bright', 'rough', 'height', 'range', 'length'];
-function dist(a, b, skip) {
-  let s = 0, n = 0;
-  for (const k of AXES) if (k !== skip) { s += (a[k] - b[k]) ** 2; n++; }
-  return Math.sqrt(s / n);
+// A plan from moves.js, made into sound.
+function answer(plan) {
+  const out = render(plan.events, plan.total, io.sr);
+  plan.buffer = io.ctx.createBuffer(1, out.length, io.sr);
+  plan.buffer.copyToChannel(out, 0);
+  plan.out = out;
+  plan.bars = planBars(plan.events, plan.total, out, io.sr);
+  return plan;
 }
-const durDist = (a, b) => Math.abs(Math.log2(a.duration / b.duration));
-const others = (q) => bank.filter((p) => p !== q);
-const fresh = (c) => (c.length > 2 && lastReply ? c.filter((p) => p !== lastReply) : c); // not the same answer twice running
-function pick(cands, score, variety = 2) {
-  const ranked = [...cands].sort((a, b) => score(a) - score(b));
-  return any(ranked.slice(0, Math.max(1, Math.min(variety, Math.ceil(cands.length / 3)))));
-}
-const whole = (p, label, why) => ({ label, why, main: p, total: p.duration, anchor: p.first, events: [{ phrase: p, at: 0, offset: 0, dur: p.duration, gain: 1, rate: 1 }] });
-const feelOf = (p) => p.tags.slice(0, 3).join(', ') || 'plain';
-const steps = (n) => `${n} semitone${n === 1 ? '' : 's'}`;
 
-const MOVES = {
-  echo: (q) => whole(q, 'Echo', 'Your first sound. It has nothing else to say yet, so it copies you.'),
-  swap: (q) => whole(others(q)[0], 'The other one', 'It knows two sounds now. You made one, so here is the other.'),
-
-  hit(q) {
-    const short = fresh(others(q).filter((p) => p.duration < 0.7));
-    if (short.length) return whole(pick(short, (c) => durDist(q, c)), 'Hit for hit', 'A short sound gets a short one back.');
-    const pool = others(q).flatMap((p) => p.cuts);
-    if (!pool.length) return null;
-    const c = pick(pool, (x) => -x.peak, 3), dur = Math.min(c.dur, 0.45);
-    return { label: 'Hit for hit', why: 'A short sound gets a short one back: one note cut out of something longer.', main: c.phrase, total: dur, anchor: c.attack,
-      events: [{ phrase: c.phrase, at: 0, offset: c.t, dur, gain: 1, rate: 1 }] };
-  },
-
-  rhythm(q) {
-    const hits = q.cuts;
-    const pool = others(q).flatMap((p) => p.cuts);
-    if (hits.length < 3 || !pool.length) return null;
-    // up to three sounds, dark to bright, cast onto your darker and brighter hits
-    const cast = pool.sort(() => Math.random() - 0.5).slice(0, 3).sort((a, b) => a.centroid - b.centroid);
-    const order = [...hits].sort((a, b) => a.centroid - b.centroid), top = Math.max(...hits.map((h) => h.peak));
-    const t0 = hits[0].t + hits[0].attack, seen = new Set(), events = [];
-    for (const h of hits) {
-      let at = h.t + h.attack - t0;
-      if (S.lock && pulse.grid) at = pulse.snap(at);
-      if (seen.has(at.toFixed(3))) continue;
-      seen.add(at.toFixed(3));
-      const c = cast[Math.min(cast.length - 1, Math.floor((order.indexOf(h) / hits.length) * cast.length))];
-      events.push({ phrase: c.phrase, at, offset: c.t, dur: Math.min(c.dur, 0.7), gain: c.gain * (0.45 + 0.55 * (h.peak / top)), rate: 1 });
+// ---------- words, in the background ----------
+const words = createWords((s) => { $('model').textContent = s; });
+async function listenForWords(p) {
+  if (!S.words || p.duration < 0.35 || !p.sounds.some((s) => s.cls === 'tone')) return;
+  const found = await words.transcribe(p.samples, io.sr);
+  if (!found.length || !bank.includes(p)) return;
+  // the recogniser's times run on through silences: keep each word to where there is sound
+  for (const w of found) {
+    for (const s of p.syl) {
+      if (isSound(s)) continue;
+      if (s.t <= w.t && s.t + s.dur > w.t) { const d = Math.min(w.dur - 0.06, s.t + s.dur - w.t); w.t += d; w.dur -= d; }
+      else if (s.t > w.t + 0.08 && s.t < w.t + w.dur) w.dur = s.t - w.t;
     }
-    // Loop it: one time round is your rhythm plus the gap that would lead back
-    // to its start (a whole number of beats if there is a beat to go by).
-    // Short rhythms go round more often.
-    const ats = events.map((e) => e.at), gaps = ats.slice(1).map((t, i) => t - ats[i]);
-    let cycle = ats[ats.length - 1] + median(gaps);
-    if (S.lock && pulse.grid) cycle = Math.max(1, Math.ceil(cycle / pulse.grid.beat - 0.05)) * pulse.grid.beat;
-    const times = cycle < 1 ? 8 : cycle < 2.5 ? 4 : 2, one = events.slice();
-    for (let k = 1; k < times; k++) for (const e of one) events.push({ ...e, at: e.at + k * cycle });
-    const last = events[events.length - 1];
-    return { label: 'Your rhythm, its sounds', why: `Your rhythm (${hits.length} hits), played ${times} times round with ${cast.length === 1 ? 'an older sound' : cast.length + ' older sounds'}.`,
-      main: cast[0].phrase, total: last.at + last.dur, anchor: 0.004, events };
-  },
-
-  note(q) {
-    const cands = fresh(others(q).filter((p) => p.startPitch != null));
-    if (q.endPitch == null || !cands.length) return null;
-    const fold = (d) => ((((d + 6) % 12) + 12) % 12) - 6; // nearest way round the octave
-    const p = pick(cands, (c) => Math.abs(fold(q.endPitch - c.startPitch)) + 0.5 * durDist(q, c));
-    const shift = fold(q.endPitch - p.startPitch), n = Math.round(Math.abs(shift));
-    if (n === 0) return whole(p, 'Picks up your note', `You ended on ${noteName(q.endPitch)}. This one starts there.`);
-    const rate = 2 ** (shift / 12);
-    return { label: 'Picks up your note', main: p, total: p.duration / rate, anchor: p.first / rate,
-      why: `You ended on ${noteName(q.endPitch)}. This one began on ${noteName(p.startPitch)}, so it is moved ${shift > 0 ? 'up' : 'down'} ${steps(n)} to start on your note.`,
-      events: [{ phrase: p, at: 0, offset: 0, dur: p.duration / rate, gain: 1, rate }] };
-  },
-
-  tune(q) {
-    const voices = others(q).flatMap((p) => p.cuts).filter((c) => c.pitch != null && c.dur >= 0.1);
-    if (!q.tune || !voices.length) return null;
-    const held = voices.filter((c) => c.held), v = any(held.length ? held : voices);
-    const from = v.held ? v.held.t : v.t, avail = v.held ? v.held.dur : v.dur;
-    const events = q.tune.map((n) => {
-      let semis = n.midi - v.pitch;
-      while (semis > 12) semis -= 12;
-      while (semis < -12) semis += 12;
-      const rate = 2 ** (semis / 12);
-      return { phrase: v.phrase, at: n.t - q.tune[0].t, offset: from, dur: Math.min(n.dur, avail / rate), gain: v.gain, rate };
-    });
-    const last = events[events.length - 1];
-    return { label: 'Your tune, another voice', why: `Your tune, sung back by an older sound (a ${noteName(v.pitch)}, moved to each of your notes).`,
-      main: v.phrase, total: last.at + last.dur, anchor: 0, events };
-  },
-
-  length(q) {
-    const c = fresh(others(q));
-    if (!c.length) return null;
-    const p = pick(c, (x) => durDist(q, x));
-    return whole(p, 'Same length', `Yours lasted ${q.duration.toFixed(1)} s. So does this (${p.duration.toFixed(1)} s).`);
-  },
-  alike(q) {
-    const c = fresh(others(q));
-    if (!c.length) return null;
-    const p = pick(c, (x) => dist(q.vec, x.vec));
-    return whole(p, 'Something alike', `Yours was ${feelOf(q)}. This is the closest it has: ${feelOf(p)}.`);
-  },
-  contrast(q) {
-    const c = fresh(others(q));
-    if (!c.length) return null;
-    const p = pick(c, (x) => -dist(q.vec, x.vec, 'length') + 0.25 * durDist(q, x));
-    return whole(p, 'Something else', `Three alike in a row (${feelOf(q)}), so here is the least like them: ${feelOf(p)}.`);
-  },
-};
-
-// Which move? Decided by what kind of sound you made, so the same kind of
-// sound tends to get the same kind of answer.
-async function choose(q) {
-  if (bank.length === 1) return MOVES.echo(q);
-  if (bank.length === 2) return MOVES.swap(q);
-  const coin = Math.random();
-  let plan = null;
-  if (streak >= 2) { streak = 0; plan = MOVES.contrast(q); }
-  else if (q.kind === 'hit') plan = MOVES.hit(q);
-  else if (q.kind === 'rhythm') plan = coin < 0.8 ? MOVES.rhythm(q) : MOVES.length(q);
-  else if (q.kind === 'tune') plan = coin < 0.55 ? MOVES.tune(q) || MOVES.note(q) : MOVES.note(q) || MOVES.tune(q);
-  else if (q.kind === 'note') plan = coin < 0.7 ? MOVES.note(q) : MOVES.alike(q);
-  else plan = coin < 0.5 ? (await byEar(q)) || MOVES.alike(q) : MOVES.length(q);
-  return plan || MOVES.length(q) || MOVES.echo(q);
-}
-
-// ---------- the sound model (CLAP) ----------
-// Loaded when the page opens, used on some turns only: it takes about as long
-// to listen as a slow answer would, so most moves do without it.
-let clap = null, feelEmb = null, clapMs = [];
-function initClap() {
-  clap = createClap((s) => { $('model').textContent = s === 'ready' ? 'ready' : s; });
-  clap.whenReady.then(async (ok) => {
-    if (!ok) return;
-    feelEmb = await clap.embedText(FEEL_WORDS.map((w) => `a ${w} sound`));
-    for (const p of bank) embed(p);
-  });
-}
-function embed(p) {
-  if (!clap || !clap.ready || p.embP) return;
-  const t = performance.now();
-  p.embP = clap.embedAudio(p.buffer.getChannelData(0), io.sr).then((e) => {
-    clapMs.push(performance.now() - t);
-    if (clapMs.length > 5) clapMs.shift();
-    p.emb = e;
-    return e;
-  }).catch(() => null);
-}
-// The word (from a fixed list) that this sound matches more than the others do.
-function feelWord(p) {
-  const known = bank.filter((b) => b.emb);
-  if (!feelEmb || !p.emb || known.length < 4) return null;
-  let best = null;
-  FEEL_WORDS.forEach((w, i) => {
-    const vals = known.map((b) => dot(b.emb, feelEmb[i])), mean = vals.reduce((a, v) => a + v, 0) / vals.length;
-    const sd = Math.sqrt(vals.reduce((a, v) => a + (v - mean) ** 2, 0) / vals.length) || 1e-6;
-    const z = (dot(p.emb, feelEmb[i]) - mean) / sd;
-    if (!best || z > best.z) best = { w, z };
-  });
-  return best.z > 0.5 ? best.w : null;
-}
-async function byEar(q) {
-  const cands = fresh(others(q).filter((p) => p.emb));
-  if (!clap || !clap.ready || cands.length < 3 || !q.embP || median(clapMs.length ? clapMs : [0]) > 900) return null;
-  const e = await Promise.race([q.embP, new Promise((r) => setTimeout(() => r(null), 1100))]);
-  if (!e) return null;
-  const p = pick(cands, (c) => -dot(e, c.emb)), w = feelWord(p);
-  return whole(p, 'By ear', `It listened closely this time. Of everything it has kept, this sounds most like yours${w ? ` (to it, ${w})` : ''}.`);
+  }
+  p.words = found.filter((w) => w.dur >= 0.05).map((w, index) => ({ ...w, index, phrase: p }));
+  if (p.turn.isConnected) p.turn.append(el('p', 'said', `“${found.map((w) => w.text).join(' ')}”`));
 }
 
 // ---------- speaking ----------
@@ -298,38 +148,20 @@ function speak(plan, meta, again) {
   const ctx = io.ensure();
   io.stopAll();
   let start = ctx.currentTime + 0.03, onBeat = false;
-  if (!again && S.lock && pulse.grid) { start = pulse.nextBeat(start + plan.anchor) - plan.anchor; onBeat = true; }
-  for (const ev of plan.events) io.play({ buffer: ev.phrase.buffer, when: start + ev.at, offset: ev.offset, dur: ev.dur, gain: ev.gain, rate: ev.rate });
+  if (!again && S.lock && pulse.grid) { start = pulse.nextBeat(start + 0.004) - 0.004; onBeat = true; }
+  io.play({ buffer: plan.buffer, when: start, dur: plan.total });
   speakFrom = start; speakUntil = start + plan.total;
   setState('answering');
   if (again) { if (plan.turn) anim = { wave: plan.turn.waveEl, from: start, to: speakUntil }; return; }
-  lastReply = plan.main;
   // from the end of your sound to the start of its answer, as heard in the room
-  const gap = start + plan.anchor - meta.tEnd + roundTrip;
-  const t = addTurn({ who: 'it', label: plan.label, bars: planBars(plan), note: plan.why, meta: `${gap.toFixed(2)} s after you${onBeat ? ', on the beat' : ''}`, replay: () => speak(plan, null, true) });
+  const gap = start - meta.tEnd + roundTrip;
+  const t = addTurn({ who: 'it', label: plan.label, bars: plan.bars, note: plan.why, text: plan.text, said: plan.said,
+    meta: `${gap.toFixed(2)} s after you${onBeat ? ', on the beat' : ''} · ${plan.total.toFixed(1)} s for your ${plan.length.toFixed(1)} s`, replay: () => speak(plan, null, true) });
   plan.turn = t;
   anim = { wave: t.waveEl, from: start, to: speakUntil };
   // listen for its own answer coming back, to learn the round trip
-  if (!S.headphones && plan.events.length === 1 && plan.events[0].rate === 1 && plan.total > 0.08) {
-    const e = plan.events[0], x = e.phrase.buffer.getChannelData(0);
-    calib = { start, until: speakUntil + 0.6, chunks: [], t0: null, ref: x.subarray(Math.floor(e.offset * io.sr), Math.floor((e.offset + Math.min(e.dur, 3)) * io.sr)) };
-  } else calib = null;
-}
-
-// What the answer looks like: the pieces it is made of, laid out in time.
-function planBars(plan) {
-  const n = Math.max(6, Math.min(110, Math.round(plan.total * 18))), per = n / plan.total;
-  const out = Array.from({ length: n }, () => ({ gap: true }));
-  for (const ev of plan.events) {
-    const b = ev.phrase.bars, semis = 12 * Math.log2(ev.rate);
-    const i0 = Math.floor(ev.at * per), i1 = Math.max(i0 + 1, Math.round((ev.at + ev.dur) * per));
-    for (let i = i0; i < i1 && i < n; i++) {
-      const src = ev.offset + ((i - i0) / per) * ev.rate;
-      const k = b[Math.min(b.length - 1, Math.floor((src / ev.phrase.duration) * b.length))];
-      out[i] = { a: k.a, m: k.m != null ? k.m + semis : null, n: k.n };
-    }
-  }
-  return out;
+  if (!S.headphones && plan.total > 0.08) calib = { start, until: speakUntil + 0.6, chunks: [], t0: null, ref: plan.out.subarray(0, Math.floor(Math.min(plan.total, 3) * io.sr)) };
+  else calib = null;
 }
 
 // ---------- measuring the round trip ----------
@@ -361,7 +193,7 @@ function barEl(b, height) {
   else if (b.n) s.className = 'noisy';
   return s;
 }
-function addTurn({ who, label, bars, note, meta, replay }) {
+function addTurn({ who, label, bars, note, meta, replay, text, said }) {
   const t = el('div', 'turn ' + who);
   const b = el('button', 'bubble');
   b.setAttribute('aria-label', (who === 'you' ? 'Your sound' : 'Its answer') + ': play again');
@@ -373,7 +205,16 @@ function addTurn({ who, label, bars, note, meta, replay }) {
   const n = el('p', 'note');
   if (label) n.append(el('b', '', label + '. '));
   n.append(note);
-  t.append(b, n);
+  t.append(b);
+  if (text) t.append(el('p', 'said', `“${text}”`));
+  if (said) {
+    // the words it had recordings of are marked; the rest it made up
+    const line = el('p', 'said', '“');
+    asText(said.map((x) => ({ w: x.text, after: x.after }))).split(' ').forEach((w, i) => line.append(i ? ' ' : '', said[i].own ? el('b', '', w) : w));
+    line.append('”');
+    t.append(line);
+  }
+  t.append(n);
   if (meta) t.append(el('p', 'meta', meta));
   push(t);
   return t;
@@ -397,6 +238,7 @@ async function toggle() {
     try { await io.openMic(); } catch (err) { $('hero').hidden = true; addSys('Could not open the microphone: ' + err.message); return; }
     if (!seg) seg = new Segmenter(io.sr, segConfig, onPhrase);
     if (!measured) roundTrip = io.roundTripGuess();
+    if (S.words) words.start();
     showTrip();
     started = true;
   }
@@ -408,7 +250,7 @@ async function toggle() {
   idle();
 }
 function clearAll() {
-  io.stopAll(); bank.length = 0; lastReply = prevHeard = null; streak = 0; pulse.reset();
+  io.stopAll(); bank.length = 0; Object.assign(memory, newState()); pulse.reset();
   $('turns').replaceChildren();
   $('hero').hidden = started;
   if (started) addSys('Memory emptied. Make a sound.');
@@ -426,9 +268,9 @@ function buildUI() {
   const pause = $('pause'), show = () => { $('pauseOut').textContent = S.pause.toFixed(2) + ' s'; };
   pause.value = S.pause; show();
   pause.oninput = () => { S.pause = +pause.value; save(); show(); };
-  for (const key of ['headphones', 'lock']) {
+  for (const key of ['headphones', 'lock', 'words']) {
     $(key).checked = S[key];
-    $(key).onchange = (e) => { S[key] = e.target.checked; save(); if (key === 'lock' && !S.lock) pulse.reset(); };
+    $(key).onchange = (e) => { S[key] = e.target.checked; save(); if (key === 'lock' && !S.lock) pulse.reset(); if (key === 'words' && S.words && started) words.start(); };
   }
   $('clear').onclick = () => { if (confirm('Forget every sound it has kept?')) { clearAll(); sheet(false); } };
 }
@@ -469,6 +311,5 @@ function frame() {
 }
 
 buildUI();
-initClap();
 frame();
-window.chat = { bank, S, pulse, io, get roundTrip() { return roundTrip; } }; // for poking at from the console
+window.chat = { bank, S, pulse, io, moves, memory, words, onPhrase, get roundTrip() { return roundTrip; } }; // for poking at from the console
