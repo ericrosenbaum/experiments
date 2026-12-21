@@ -6,18 +6,17 @@
 //
 // A phrase here needs: samples, duration, syl (every syllable, silences
 // included, each with .phrase), sounds (the sounding ones), env, level, shape
-// and words ([{ text, t, dur, phrase }], filled in later by the transcriber).
+// and, once the transcriber has been through it, utt (see utter.js).
 // Pure apart from `rand`, so it runs in Node.
 import { isSound, unlike, envAt, noteName } from './syllables.js';
-import { plain, syllableCount } from './sentences.js';
+import { compose, piecesOf } from './utter.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const LEAD = 0.004; // start a hair before an attack so it is not clipped
 const semis = (n) => 2 ** (n / 12);
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
-// `speaker` is a function returning what makeSpeaker() made, or null while the words are still loading.
-export function makeMoves(rand = Math.random, speaker = () => null) {
+export function makeMoves(rand = Math.random) {
   const any = (a) => a[Math.floor(rand() * a.length)];
   const between = (a, b) => a + rand() * (b - a);
   const chance = (p) => rand() < p;
@@ -259,74 +258,23 @@ export function makeMoves(rand = Math.random, speaker = () => null) {
       why: `A sentence in no language: ${plural(syllables, 'syllable')} from ${plural(new Set([...count.keys()].map((s) => s.phrase)).size, 'sound')}, grouped into ${plural(words, 'word')}, loud and soft where yours was.` };
   };
 
-  // Words you have said, from different times, put next to each other.
-  M.salad = (q, bank) => {
-    const words = bank.flatMap((p) => p.words || []).filter((w) => w.dur >= 0.06);
-    if (words.length < 4 || q.duration < 0.7) return null;
-    const D = q.duration, loud = shapeOf(q, D), events = [], said = [];
-    let t = 0, prev = null, tries = 0;
-    while (t < D * 0.95 && tries++ < 200) {
-      const w = any(words);
-      if (prev && (w === prev || plain(w.text) === plain(prev.text) || (w.phrase === prev.phrase && w.index === prev.index + 1))) continue; // never two words that were already together
-      if (t + w.dur > D * 1.15 && said.length >= 2) { if (tries > 60) break; continue; }
-      events.push(wordEvent(w, t, loud(t)));
-      said.push(w); t += w.dur + between(0.02, 0.07); prev = w;
-    }
-    if (said.length < 2) return null;
-    const from = new Set(said.map((w) => w.phrase)).size;
-    return { events, total: endOf(events), twist: true, label: 'Your words', text: sentence(said.map((w) => (w.index === 0 && plain(w.text) !== 'i' ? w.text.toLowerCase() : w.text))),
-      why: `${plural(said.length, 'word')} you said, from ${plural(from, 'different time')}, in an order of its own.` };
-  };
-  function wordEvent(w, at, target) {
-    const pad = Math.min(0.015, w.t);
-    return { x: w.phrase.samples, p: w.phrase, at, offset: w.t - pad, dur: w.dur + pad + 0.02, rate: 1, gain: clamp(target / Math.max(1e-4, w.phrase.level), 0.4, 4), pitch: w.phrase.medPitch ?? null, soft: true };
-  }
-
-  // A sentence of its own (see sentences.js), about as long as your sound,
-  // said with what it has: your recording of a word where you have said that
-  // word, and otherwise a made-up word with one of your syllables for each
-  // syllable. The same made-up word is used each time a word comes round, so
-  // it builds up a vocabulary.
-  M.sentence = (q, bank, st) => {
-    const sp = speaker(), pool = bank.flatMap((p) => p.sounds).filter((s) => s.dur >= 0.04);
-    if (!sp || !pool.length) return null;
-    const words = bank.flatMap((p) => p.words || []).filter((w) => w.dur >= 0.06), have = new Map();
-    for (const w of words) { const k = plain(w.text); if (!have.has(k)) have.set(k, []); have.get(k).push(w); }
-    const find = (w) => have.get(plain(w)) || null;
-    const D = q.duration, tones = pool.filter((s) => s.cls === 'tone'), loud = shapeOf(q, D);
-    const said = sp.say(D, { heard: [...have.keys()], own: (w) => !!find(w), cost: (w) => (find(w) ? find(w)[0].dur : syllableCount(w) * 0.16) + 0.05 });
-    const build = said.map((x) => {
-      const hit = find(x.w);
-      if (hit) return { word: any(hit), x };
-      const key = plain(x.w);
-      let made = st.dict.get(key);
-      if (!made || made.some((s) => !bank.includes(s.phrase))) {
-        made = Array.from({ length: syllableCount(x.w) }, () => (tones.length && chance(0.85) ? any(tones) : any(pool)));
-        st.dict.set(key, made);
-        if (st.dict.size > 400) st.dict.delete(st.dict.keys().next().value);
-      }
-      return { made, x };
-    });
-    // how long it would take, and how much to hurry the made-up words to fit
-    const gapAfter = (b) => (b.x.after === ',' ? 0.16 : b.x.after && b !== build[build.length - 1] ? 0.3 : 0.05);
-    const len = (b) => (b.word ? b.word.dur : b.made.reduce((t, s) => t + Math.min(s.dur, 0.2), 0));
-    const raw = build.reduce((t, b) => t + len(b) + gapAfter(b), 0), fixed = build.reduce((t, b) => t + (b.word ? b.word.dur : 0) + gapAfter(b), 0);
-    const k = raw > D * 1.1 && raw > fixed ? clamp((D * 1.1 - fixed) / (raw - fixed), 0.4, 1) : 1;
-    const events = [];
-    let t = 0;
-    const bend = (asks) => { const end = last(events); if (end) end.glide = asks ? [0.2, 5] : [0.3, -2]; };
-    build.forEach((b, i) => {
-      // now and then it trips over the first word
-      if (i === 0 && D > 1.2 && chance(0.12)) for (let j = 0; j < 2; j++) { const s = b.word ? null : b.made[0], d = 0.08; events.push(s ? piece(s, t, { dur: d, gain: level(s, loud(t)) }) : { ...wordEvent(b.word, t, loud(t)), dur: d }); t += d + 0.03; }
-      if (b.word) { events.push(wordEvent(b.word, t, loud(t))); t += b.word.dur; }
-      else for (const s of b.made) { const d = Math.max(0.05, Math.min(s.dur, 0.2) * k); events.push(piece(s, t, { dur: d, gain: level(s, loud(t)) })); t += d; }
-      if (b.x.after === '?' || b.x.after === '.') bend(b.x.after === '?'); // up for a question, down for a full stop
-      t += gapAfter(b);
-    });
-    const found = build.filter((b) => b.word).length;
-    return { events, total: endOf(events), label: 'It says', twist: !said.some((x) => x.after === '?'), said: said.map((x, i) => ({ text: x.w, after: x.after, own: !!build[i].word })),
-      why: found ? `A sentence of its own. ${plural(found, 'word')} in it ${found === 1 ? 'is' : 'are'} your own voice saying that word; the rest are made-up words, one of your syllables for each syllable.`
-        : 'A sentence of its own, in made-up words: one of your syllables for each syllable. A word keeps its made-up sound each time it comes round.' };
+  // Something new to say, made from things you have said (see utter.js):
+  // runs of your words, cut where it is safe to cut, from different
+  // utterances, put end to end. Nothing is said that is not your own
+  // recording of those words in that order.
+  M.say = (q, bank, st) => {
+    const utts = bank.filter((p) => p.utt).map((p) => p.utt);
+    const made = compose(utts, q.duration, rand, { avoid: st.said, used: st.used });
+    if (!made || Math.abs(Math.log2(made.dur / q.duration)) > 0.9) return null;
+    st.said.add(made.key);
+    for (const [w, n] of st.used) st.used.set(w, n * 0.8); // the count fades, so words come back
+    for (const r of made.runs) for (let i = r.i0; i <= r.i1; i++) st.used.set(r.utt.words[i], (st.used.get(r.utt.words[i]) || 0) + 1);
+    for (const [w, n] of st.used) if (n < 0.05) st.used.delete(w);
+    if (st.said.size > 40) st.said.delete(st.said.values().next().value);
+    const events = piecesOf(made, q.level).map((e) => ({ x: e.x, p: e.utt.phrase, at: e.at, offset: e.offset, dur: e.dur, rate: 1, gain: e.gain, pitch: null, soft: true }));
+    const from = new Set(made.runs.map((r) => r.utt)).size;
+    return { events, total: endOf(events), label: 'It says', said: made.runs.map((r) => r.utt.words.slice(r.i0, r.i1 + 1).map((w) => w.text)),
+      why: made.runs.length === 1 ? 'Part of something you said.' : `${plural(made.runs.length, 'piece')} of ${from === 1 ? 'one thing' : plural(from, 'different thing')} you said, joined where your words had a clean break.` };
   };
 
   // ---------- a twist on top ----------
@@ -349,13 +297,13 @@ export function makeMoves(rand = Math.random, speaker = () => null) {
 
   // ---------- which move ----------
   // Decided by what the sound was: its envelope shape and its sequence of
-  // tones, noises and silences. `st` is { recent, dict }.
+  // tones, noises and silences. `st` is { recent, said, used }.
   function choose(q, bank, st) {
-    // nearly always, a sentence
-    if (speaker() && rand() < 0.85) { const plan = M.sentence(q, bank, st); if (plan && plan.events.length) return finish(twist(plan, q), 'sentence', st, q); }
+    // once there is speech to work with, nearly always something said
+    if (rand() < 0.85) { const plan = M.say(q, bank, st); if (plan) return finish(plan, 'say', st, q); }
     if (bank.length <= 1 && !st.recent.length) return finish(M.echo(q), 'echo', st, q);
     const s = q.sounds, n = s.length, tones = s.filter((x) => x.cls === 'tone').length, noises = n - tones;
-    const others = soundsOf(bank, q).length, words = bank.reduce((k, p) => k + (p.words ? p.words.length : 0), 0);
+    const others = soundsOf(bank, q).length;
     const shape = q.shape, speechy = n >= 3 && tones >= 2 && noises >= 1;
     const w = {
       imitate: others ? (n >= 2 ? 3 : 1.5) : 0,
@@ -366,15 +314,14 @@ export function makeMoves(rand = Math.random, speaker = () => null) {
       stutter: 1.8,
       glitch: 1.5,
       gibberish: others >= 3 ? 2 : 0,
-      salad: words >= 4 ? 3 : 0,
     };
     // the shape of the sound leans it one way or another
     if (shape === 'blip' || shape === 'struck') { w.stutter *= 2.2; w.glitch *= 1.5; w.imitate *= 1.3; w.question *= 0.6; }
     if (shape === 'steady' || shape === 'swelling') { w.question *= 1.8; w.mock *= 1.5; w.glitch *= 1.6; }
     if (shape === 'bursts') { w.imitate *= 1.6; w.shuffle *= 1.5; w.splice *= 1.3; }
     if (shape === 'rippling' || shape === 'arched') { w.gibberish *= 1.6; w.shuffle *= 1.3; w.mock *= 1.3; }
-    if (speechy) { w.gibberish *= 1.5; w.salad *= 1.5; }
-    if (tones === 0) { w.salad *= 0.4; w.gibberish *= 0.6; }
+    if (speechy) w.gibberish *= 1.5;
+    if (tones === 0) w.gibberish *= 0.6;
     st.recent.forEach((m, i) => { if (w[m]) w[m] *= i === st.recent.length - 1 ? 0.2 : 0.55; });
     const names = Object.keys(w).filter((k) => w[k] > 0);
     for (let tries = 0; tries < 6 && names.length; tries++) {
@@ -397,7 +344,6 @@ export function makeMoves(rand = Math.random, speaker = () => null) {
   return { ...M, choose, twist };
 }
 
-export const newState = () => ({ recent: [], dict: new Map() });
+export const newState = () => ({ recent: [], said: new Set(), used: new Map() });
 const ordinal = (n) => ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth'][n - 1] || n + 'th';
-const sentence = (ws) => { const s = ws.map((w) => w.replace(/[.,!?;:]+$/g, '')).join(' '); return s.charAt(0).toUpperCase() + s.slice(1) + '.'; };
 export { noteName };
