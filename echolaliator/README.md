@@ -249,8 +249,14 @@ in `fx.js`):
   chords repeated in a swell. It starts with two parts and the rest come in
   one by one; over time the figure gains notes and slips a step at a time.
 
-A note longer than the piece of recording that plays it goes round the held
-part of the piece, a whole number of waves long.
+A note longer than the piece of recording that plays it goes round a loop
+made from the piece: a second or two of its held note if it has that much,
+otherwise 1.2 seconds built from overlapping grains of what there is. In
+Ambient each long note also swells and sinks, with a filter that opens and
+closes over it (`SHAPES` in `looper.js`).
+
+`looper/about.html` (the info button in the settings) explains all of this
+for musicians, with diagrams drawn by `about.js`.
 
 **Build + drop (looper).** Everything stops but a snare roll that doubles up
 and climbs and a rising melody, while the bottom of the sound is filtered

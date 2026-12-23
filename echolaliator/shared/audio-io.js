@@ -109,9 +109,13 @@ export function createAudioIO({ headphones = false, onChunk, ctx: given = null }
   //   att, rel   fade-in and fade-out times in seconds
   //   loop   [start, end] in the buffer, in seconds: go round that stretch for as long as the note lasts
   //   layers [{ cents, gain }]: the same sound several times over, detuned (default: once)
-  //   filter { type, freq, q, lfo: { hz, octaves } }: a filter on this sound, its cutoff swept by an oscillator
+  //   filter { type, freq, q, lfo: { hz, octaves } }: a filter on this sound, its cutoff swept by an oscillator;
+  //          or { env: [[seconds, hz], ...] } for a cutoff that moves through those points
+  //   sag    the level it has sunk to by its end, as a share of gain (default 1: it holds)
+  //   vib    { hz, cents, after }: vibrato, coming in `after` seconds into the note
+  //   pan    { at, hz, depth }: where it sits from left (-1) to right (1), and how it drifts
   //   to     where it goes (default: the master); sends: [[node, gain]] for more places
-  io.play = ({ buffer, when, offset = 0, dur, gain = 1, rate = 1, scoop = 0, fall = 0, decay = false, att = 0.003, rel = 0, loop = null, layers = null, filter = null, to = null, sends = null }) => {
+  io.play = ({ buffer, when, offset = 0, dur, gain = 1, rate = 1, scoop = 0, fall = 0, decay = false, att = 0.003, rel = 0, sag = 1, loop = null, layers = null, filter = null, vib = null, pan = null, to = null, sends = null }) => {
     const ctx = io.ctx;
     offset = Math.max(0, Math.min(offset, buffer.duration - 0.01));
     const there = (buffer.duration - offset) / rate;
@@ -120,20 +124,25 @@ export function createAudioIO({ headphones = false, onChunk, ctx: given = null }
     g.gain.setValueAtTime(0, when);
     g.gain.linearRampToValueAtTime(gain, when + a);
     if (decay) g.gain.exponentialRampToValueAtTime(gain * 0.02, end);
+    else if (sag !== 1) g.gain.linearRampToValueAtTime(gain * sag, Math.max(when + a + 0.001, end));
     else g.gain.setValueAtTime(gain, when + Math.max(a + 0.001, dur - 0.012));
-    g.gain.linearRampToValueAtTime(0, end + (decay ? 0.006 : rel));
-    const off = end + (decay ? 0.006 : rel) + 0.03;
+    g.gain.linearRampToValueAtTime(0, end + (decay ? 0.006 : Math.max(rel, sag !== 1 ? 0.012 : 0)));
+    const off = end + (decay ? 0.006 : Math.max(rel, 0.012)) + 0.03;
     let head = g, lfo = null;
     if (filter) {
       const f = head = ctx.createBiquadFilter();
       f.type = filter.type || 'lowpass';
       f.Q.value = filter.q ?? 1;
-      f.frequency.value = filter.freq * (filter.lfo ? 2 ** (filter.lfo.octaves / 2) : 1); // the oscillator swings it this far either side
+      if (filter.env) { // the cutoff moves through these points; an oscillator swings it either side of them
+        try { f.frequency.automationRate = f.detune.automationRate = 'k-rate'; } catch {} // slow movement: worked out once a block, not once a sample
+        f.frequency.setValueAtTime(filter.env[0][1], when);
+        for (const [t, hz] of filter.env.slice(1)) f.frequency.exponentialRampToValueAtTime(hz, when + Math.max(0.01, Math.min(t, dur)));
+      } else f.frequency.value = filter.freq * (filter.lfo ? 2 ** (filter.lfo.octaves / 2) : 1); // freq is the bottom of the oscillator's swing
       if (filter.lfo) {
         lfo = ctx.createOscillator();
         const depth = ctx.createGain();
         lfo.frequency.value = filter.lfo.hz;
-        depth.gain.value = filter.lfo.octaves * 600; // cents
+        depth.gain.value = filter.lfo.octaves * 600; // cents either side
         lfo.connect(depth).connect(f.detune);
         lfo.start(when);
         lfo.stop(off);
@@ -142,12 +151,34 @@ export function createAudioIO({ headphones = false, onChunk, ctx: given = null }
       f.connect(g);
       made.push(f);
     }
-    g.connect(to || io.master);
-    if (sends) for (const [node, amount] of sends) { const s = ctx.createGain(); s.gain.value = amount; g.connect(s).connect(node); made.push(s); }
+    let tail = g;
+    if (pan && ctx.createStereoPanner) { // a place from left to right, drifting
+      const p = tail = ctx.createStereoPanner();
+      p.pan.value = pan.at || 0;
+      try { p.pan.automationRate = 'k-rate'; } catch {}
+      if (pan.hz) { const o = ctx.createOscillator(), d = ctx.createGain(); o.frequency.value = pan.hz; d.gain.value = pan.depth || 0; o.connect(d).connect(p.pan); o.start(when); o.stop(off); made.push(d); }
+      g.connect(p);
+      made.push(p);
+    }
+    let wav = null;
+    if (vib) { // a vibrato that comes in after a while
+      const o = ctx.createOscillator();
+      wav = ctx.createGain();
+      o.frequency.value = vib.hz;
+      wav.gain.setValueAtTime(0, when + Math.min(vib.after || 0, dur));
+      wav.gain.linearRampToValueAtTime(vib.cents, when + Math.min((vib.after || 0) + 0.6, Math.max(dur, 0.01) + 0.6));
+      o.connect(wav);
+      o.start(when);
+      o.stop(off);
+      made.push(wav);
+    }
+    tail.connect(to || io.master);
+    if (sends) for (const [node, amount] of sends) { const s = ctx.createGain(); s.gain.value = amount; g.connect(s).connect(node); made.push(s); } // sends are taken before the panner: one channel is half the work for the hall
     let first = null;
     for (const layer of layers || [null]) {
       const src = ctx.createBufferSource(), r = src.playbackRate, x = rate * (layer ? 2 ** ((layer.cents || 0) / 1200) : 1);
       src.buffer = buffer;
+      if (wav) wav.connect(src.detune);
       if (loop) { src.loop = true; src.loopStart = loop[0]; src.loopEnd = loop[1]; }
       if (scoop) {
         r.setValueAtTime(x * 2 ** (scoop / 12), when);

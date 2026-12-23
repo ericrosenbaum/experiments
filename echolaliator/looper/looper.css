@@ -130,3 +130,7 @@ main.panel { max-width: 440px; min-height: 100dvh; padding: 18px 20px calc(16px 
 .start p { max-width: 300px; margin: 0; text-align: center; color: var(--dim); }
 .sheet { display: flex; flex-direction: column; gap: 14px; }
 .sheet .strip { margin: 0; }
+
+.sheet-tools { display: flex; align-items: center; gap: 10px; }
+.info { display: grid; place-items: center; width: 44px; height: 44px; border: 1px solid var(--line2); border-radius: 50%; background: var(--panel); color: var(--text); }
+.info:hover { border-color: var(--dim); }

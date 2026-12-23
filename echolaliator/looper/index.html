@@ -46,8 +46,12 @@
 
 <div id="scrim" class="scrim" hidden></div>
 <aside id="sheet" class="sheet" aria-label="Settings" hidden>
-  <div class="sheet-head"><h2>Settings</h2><button id="closeSettings">Done</button></div>
-  <p class="small"><a href="about.html">How it works: an explainer for musicians</a></p>
+  <div class="sheet-head"><h2>Settings</h2>
+    <span class="sheet-tools">
+      <a class="info" href="about.html" aria-label="How it works" title="How it works"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M12 11v6"/><circle cx="12" cy="7.4" r="0.6" fill="currentColor"/></svg></a>
+      <button id="closeSettings">Done</button>
+    </span>
+  </div>
 
   <section id="strip" class="strip" data-state="off" aria-label="Microphone">
     <button id="mic" class="mic" aria-pressed="false"><i></i><span id="micLabel">Mic is off</span></button>

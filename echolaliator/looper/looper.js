@@ -66,6 +66,7 @@ const STYLE_BARS = [0, 40, 16]; // bars in a style before it may move on by itse
 //   sus          a note longer than its piece of recording goes round the held part of it
 //   att, rel     it fades in and out this slowly
 //   lp           it is played through a low-pass filter at this frequency
+//   shape        its long notes swell, open and close (see SHAPES)
 //   thick        it is doubled or tripled, detuned and an octave down
 //   drive        it goes through the distortion
 // `echo` sets the delay: its time in steps, how much comes round again, how loud, how far its time wanders.
@@ -77,7 +78,7 @@ const STYLES = [
   { id: 'dub', label: 'Dub', bpm: 76, swing: 0.33, echo: { steps: 3, feedback: 0.62, level: 0.9, wobble: 0.006, late: 0.985 }, w: { dropout: 2, sample: 2, drop: 0, wild: 0.3 },
     fx: { bass: { lp: 420, thick: 2, gain: 1.15 }, lead: { echo: 0.8 }, chord: { echo: 0.2 }, snare: { echo: 0.3 } } },
   { id: 'ambient', label: 'Ambient', bpm: 72, echo: { steps: 6, feedback: 0.5, level: 0.6 }, fills: false, w: { drop: 0, wild: 0, fill: 0 },
-    fx: { bass: { sus: true, att: 0.3, rel: 0.6, lp: 500, gain: 0.8 }, chord: { sus: true, att: 0.45, rel: 1.2, verb: 0.6, gain: 0.75 }, lead: { sus: true, att: 0.06, rel: 0.5, verb: 0.5, echo: 0.35, gain: 0.85 }, hat: { verb: 0.4, gain: 0.7 }, snare: { verb: 0.5 }, kick: { verb: 0.2 } } },
+    fx: { bass: { sus: true, shape: true, att: 0.3, rel: 0.6, lp: 500, gain: 0.85 }, chord: { sus: true, shape: true, att: 0.45, rel: 1.4, verb: 0.6, gain: 0.85 }, lead: { sus: true, shape: true, att: 0.06, rel: 0.6, verb: 0.5, echo: 0.35, gain: 0.95 }, hat: { verb: 0.4, gain: 0.7 }, snare: { verb: 0.5 }, kick: { verb: 0.2 } } },
   { id: 'minimal', label: 'Minimal', bpm: 132, echo: { steps: 3, feedback: 0.3, level: 0.4 }, fills: false, w: { wild: 0, drop: 0.5 },
     fx: { lead: { echo: 0.3 }, chord: { echo: 0.12 } } },
 ];
@@ -741,21 +742,66 @@ if (navigator.mediaSession && !HARNESS) { // the lock screen's play and pause
 }
 
 const NONE = {};
-// A note that outlasts its piece of recording is played from a short loop made from the piece: its
-// held note if it has one, a whole number of its waves long, with the end faded into what came just
-// before the start, so that going round it does not click. Made once for each piece.
+// A note that outlasts its piece of recording is played from a loop made from the piece, once for
+// each piece. The loop is a whole number of the sound's waves long, so it can go round without a
+// click. If the piece holds a second or more of steady sound, the loop is that (up to two seconds),
+// its end faded into what came just before its start. If not, a loop of 1.2 seconds is built from
+// overlapping grains of what there is, each taken from a different place but in step with the
+// others, so that a short sound does not turn into a buzz of the same few waves.
+const LOOP_MIN = 1, LOOP_MAX = 2, LOOP_BUILT = 1.2, GRAIN = 0.24;
 function sustain(c) {
   if (c.round) return c.round;
   const h = c.held, sr = io.sr, x = c.phrase.buffer.getChannelData(0);
-  let len = Math.min(0.8, h ? Math.max(0.06, h.dur - 0.06) : Math.max(0.04, c.dur * 0.6));
-  if (c.pitch != null) { const wave = 1 / (440 * 2 ** ((c.pitch - 69) / 12)); len = Math.max(wave, Math.round(len / wave) * wave); }
-  const n = Math.max(64, Math.round(len * sr)), a = Math.max(0, Math.min(Math.round(((h ? h.t : c.t) + 0.03) * sr), x.length - n));
-  const fade = Math.min(Math.round(0.03 * sr), n >> 1, a), out = new Float32Array(n);
-  for (let i = 0; i < n; i++) out[i] = x[a + i];
-  for (let k = 0; k < fade; k++) { const w = (k + 1) / (fade + 1), i = n - fade + k; out[i] = out[i] * (1 - w) + x[a - fade + k] * w; }
+  const wave = c.pitch != null ? sr / (440 * 2 ** ((c.pitch - 69) / 12)) : 0; // one wave, in samples
+  const a = Math.max(0, Math.min(Math.round(((h ? h.t : c.t) + 0.03) * sr), x.length - 64));
+  const have = Math.min(x.length - a, Math.round((h ? Math.max(0.06, h.dur - 0.06) : Math.max(0.04, c.dur * 0.6)) * sr));
+  let n, out;
+  if (have >= LOOP_MIN * sr) {
+    const len = Math.min(have, LOOP_MAX * sr);
+    n = Math.round(wave ? Math.max(1, Math.floor(len / wave)) * wave : len);
+    out = Float32Array.from(x.subarray(a, a + n));
+    const fade = Math.min(Math.round(0.03 * sr), n >> 1, a);
+    for (let k = 0; k < fade; k++) { const w = (k + 1) / (fade + 1), i = n - fade + k; out[i] = out[i] * (1 - w) + x[a - fade + k] * w; }
+  } else {
+    n = Math.round(wave ? Math.round((LOOP_BUILT * sr) / wave) * wave : LOOP_BUILT * sr);
+    out = new Float32Array(n);
+    let seed = (a * 31 + n) >>> 0;
+    const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
+    const most = Math.max(64, Math.min(Math.round(GRAIN * sr), have - Math.ceil(wave))); // leave a wave's room to line each grain up
+    const count = Math.max(2, Math.ceil((2 * n) / most)), hop = n / count, g = Math.min(have, Math.floor(2 * hop)), free = have - g;
+    for (let k = 0; k < count; k++) {
+      const o = Math.round(k * hop), ph = wave ? o % wave : 0;
+      const r = Math.round(wave && free >= ph ? ph + Math.floor(rnd() * (Math.floor((free - ph) / wave) + 1)) * wave : rnd() * free);
+      for (let i = 0; i < g; i++) out[(o + i) % n] += x[a + r + i] * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / g));
+    }
+  }
   const buffer = io.ctx.createBuffer(1, n, sr);
   buffer.copyToChannel(out, 0);
   return (c.round = { buffer, loop: [0, n / sr] });
+}
+// The shape of a long note in a style that asks for one (Ambient): it swells and sinks back, a
+// low-pass filter opens as it swells and closes again more slowly, wandering up and down on the
+// way; it is doubled slightly out of tune, so the two beat slowly against each other; and a
+// melody note gets a vibrato that comes in late. `i` is which note of a chord. (Nothing is moved
+// from side to side: that would make the whole mix two channels, at a third more work.)
+const SHAPES = {
+  //        swell: share of the note, least, most (s)   sag   filter: start, peak (+ by loudness), end (Hz)   wander (seconds between turns, octaves)
+  chord: { swell: [0.35, 0.3, 2.5], sag: 0.55, lp: [320, 1500, 2600, 650], q: 1.1, lfo: [1.7, 0.5], layers: [{ cents: -5, gain: 0.62 }, { cents: 6, gain: 0.62 }] },
+  lead: { swell: [0.2, 0.08, 0.9], sag: 0.6, lp: [700, 3200, 2600, 1300], q: 1.3, lfo: [1.3, 0.4], layers: [{ gain: 0.75 }, { cents: 8, gain: 0.45 }], vib: { hz: 5.2, cents: 14, after: 0.4 } },
+  bass: { swell: [0.3, 0.2, 1.5], sag: 0.7, lp: [160, 520, 260, 240], q: 0.9, lfo: [2.3, 0.35] },
+};
+function shaped(id, dur, v, n, i = 0) {
+  const P = SHAPES[id];
+  if (!P || dur < 0.5) return null;
+  const att = Math.max(P.swell[1], Math.min(P.swell[2], dur * P.swell[0])), top = Math.min(dur * 0.6, att * 1.3), turn = (n * 7 + i * 3) % 5;
+  // the cutoff: up to its peak, then down to where it ends, turning aside every so often (each note at its own pace)
+  const peak = P.lp[1] + P.lp[2] * v, every = P.lfo[0] * (1 + turn * 0.17), env = [[0, P.lp[0]], [top, peak]];
+  for (let t = top + every, j = 0; t < dur - every * 0.5; t += every, j++) {
+    const line = peak * (P.lp[3] / peak) ** ((t - top) / (dur - top)); // where a straight fall would have it
+    env.push([t, line * 2 ** ((j % 2 ? 1 : -1) * P.lfo[1] * (0.6 + 0.4 * (((turn + j) * 3) % 4) / 3))]);
+  }
+  env.push([dur, P.lp[3]]);
+  return { att, sag: P.sag, layers: P.layers || null, vib: P.vib || null, filter: { q: P.q, env } };
 }
 // The key note, in the octave nearest to a given pitch.
 const keyMidi = (near) => (keyPc == null ? near : near + ((((keyPc - near) % 12) + 18) % 12) - 6);
@@ -795,10 +841,10 @@ function sound(t, cell, when, n) {
       let target = x + lift;
       while (target - own > 12) target -= 12;
       while (own - target > 12) target += 12;
-      const rate = 2 ** ((target - own) / 12);
+      const rate = 2 ** ((target - own) / 12), len = held ? Math.min(Math.max(cell.len * sd, 0.5), room) : 0;
       io.play({
-        ...route, ...(held ? { ...sustain(c), offset: 0 } : { buffer: c.phrase.buffer, offset: from }), when: when + i * (cell.roll || 0), rate,
-        dur: held ? Math.min(Math.max(cell.len * sd, 0.5), room) : Math.min((end - from) / rate, Math.max(cell.len * sd * 1.8, 0.5), room),
+        ...route, ...(F.shape && held ? shaped('chord', len, cell.v, n, i) : null), ...(held ? { ...sustain(c), offset: 0 } : { buffer: c.phrase.buffer, offset: from }), when: when + i * (cell.roll || 0), rate,
+        dur: held ? len : Math.min((end - from) / rate, Math.max(cell.len * sd * 1.8, 0.5), room),
         gain: (c.gain * cell.v ** 1.6 * 0.55 * (i === 0 || i === k - 1 ? 1 : 0.8) * level) / Math.sqrt(k),
       });
     });
@@ -836,9 +882,10 @@ function sound(t, cell, when, n) {
     // and rings on after its held note; bass and melody notes run on into whatever came next.
     const from = c.t, end = c.phrase.duration, want = cell.len * sd * (cell.len >= 2 ? 1.7 : 1.25);
     const long = held && want > (end - from) / rate; // longer than the recording goes on: go round its held part
+    const len = long ? Math.min(cell.len * sd, room) : Math.min((end - from) / rate, want, room);
     io.play({
-      ...route, ...(long ? { ...sustain(c), offset: 0 } : { buffer: c.phrase.buffer, offset: from }), when, rate,
-      dur: long ? Math.min(cell.len * sd, room) : Math.min((end - from) / rate, want, room),
+      ...route, ...(F.shape ? shaped(t.id, len, cell.v, n) : null), ...(long ? { ...sustain(c), offset: 0 } : { buffer: c.phrase.buffer, offset: from }), when, rate,
+      dur: len,
       gain: c.gain * cell.v ** 1.6 * (t.id === 'bass' ? 0.9 : 0.75) * level,
       scoop: S.bends ? cell.scoop : 0, fall: S.bends ? cell.fall : 0,
     });
