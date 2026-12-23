@@ -102,9 +102,7 @@ main.panel { max-width: 440px; min-height: 100dvh; padding: 18px 20px calc(16px 
 .jump[data-state=on] .go, .jump[data-state=off] .halt { display: none; }
 .jump:disabled { opacity: 1; }
 .jump:disabled .go { fill: var(--line2); }
-.bars { height: 36px; display: flex; align-items: flex-end; gap: 4px; flex-shrink: 0; }
-.bars i { flex: 1; height: 8%; border-radius: 3px; background: var(--line2); }
-.bars.live i { background: var(--accent); }
+.bars { display: block; width: 100%; height: 36px; flex-shrink: 0; }
 .hint { margin: -8px 0 0; min-height: 20px; text-align: center; font-size: 15px; color: var(--dim); }
 .hint:empty { display: none; }
 .pads { display: flex; flex-direction: column; gap: 8px; }

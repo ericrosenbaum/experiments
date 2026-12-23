@@ -7,7 +7,7 @@
 //   deg   scale degree for bass and melody (0 is the key note, 7-note scales
 //         reach the octave at 7, 5-note scales at 5); degs is a chord
 //   scoop, fall   pitch bends in semitones
-const rnd = Math.random;
+const rnd = () => Math.random();
 const any = (a) => a[Math.floor(rnd() * a.length)];
 const chance = (p) => rnd() < p;
 

@@ -86,6 +86,8 @@ function finePoints(samples, sr, a, notes) {
 
 let nextId = 1;
 export const resetIds = () => { nextId = 1; };
+// Give a phrase made with `dry` its number after all.
+export const claim = (p) => { if (!p.id) { p.id = nextId++; p.hue = Math.round((p.id * 137.508) % 360); } return p; };
 // fine: cut the recording into as many usable pieces as possible (the looper)
 // dry: only to look at; it is given no number
 export function makePhrase(samples, sr, ctx, { fine = false, dry = false } = {}) {

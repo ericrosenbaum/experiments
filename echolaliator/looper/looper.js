@@ -6,7 +6,7 @@
 // written ahead of the playhead is heard on this pass, not the next.
 import { createAudioIO } from '../shared/audio-io.js';
 import { Segmenter, rmsDb } from '../shared/segmenter.js';
-import { makePhrase, pitchColor, resetIds } from '../shared/phrase.js';
+import { makePhrase, pitchColor, resetIds, claim } from '../shared/phrase.js';
 import { noteName, NOTE_NAMES } from '../analysis.js';
 import * as G from './pattern.js';
 
@@ -69,7 +69,9 @@ let playing = false, listening = false, nextStep = 0, nextTime = 0, barCount = 0
 const played = []; // { n, t }: which step sounds when, for drawing the playhead
 let seg = null, levelDb = -100, selected = null;
 
-const io = createAudioIO({ onChunk });
+// A test can hand in its own audio context (see test/harness.html); then nothing runs on a timer and the test steps the loop itself.
+const HARNESS = window.LOOPER_HARNESS || null;
+const io = createAudioIO({ onChunk, ctx: HARNESS && HARNESS.ctx });
 const scale = () => G.SCALES[Object.keys(G.SCALES)[S.scale]];
 // The patterns are written at three levels of busy; the two sparsest settings
 // are the sparse pattern with most of its notes taken out again.
@@ -595,8 +597,7 @@ function play() {
   playing = true;
   nextStep = 0; barCount = 0; loopCount = 0; idle = 0; lastChange = 0; played.length = 0;
   nextTime = io.ctx.currentTime + 0.08;
-  timer = setInterval(pump, 25);
-  pump();
+  if (!HARNESS) { timer = setInterval(() => pump(), 25); pump(); }
   renderTransport();
 }
 function stop() {
@@ -610,25 +611,28 @@ function stop() {
   for (const t of TRACKS) t.once.clear();
   renderTransport();
 }
-function pump() {
-  const ahead = io.ctx.currentTime + 0.12;
-  while (nextTime < ahead) {
-    const s = nextStep % steps;
-    runActs();
-    if (s === 0) { onLoop(); runActs(); }
-    if (s % 16 === 0) onBar();
-    const when = nextTime + (s % 2 ? SWING[S.swing] * stepDur() : 0);
-    for (const t of TRACKS) {
-      const cell = t.once.get(nextStep) || (ev && ev.thin && ev.thin[t.id] ? ev.thin[t.id][s] : ev && ev.off.has(t.id) ? null : t.cells[s]);
-      t.once.delete(nextStep);
-      if (cell && live(t)) sound(t, cell, when, nextStep);
-    }
-    if (ev && ev.shots) for (const sh of ev.shots.get(nextStep) || []) shot(sh, when);
-    played.push({ n: nextStep, t: nextTime });
-    if (played.length > 64) played.shift();
-    nextStep++;
-    nextTime += stepDur();
+// `extra` schedules further ahead than usual, before something slow is about to hold everything up.
+function pump(extra = 0) {
+  const ahead = io.ctx.currentTime + 0.12 + extra;
+  while (nextTime < ahead) tick();
+}
+// Schedule one step.
+function tick() {
+  const s = nextStep % steps;
+  runActs();
+  if (s === 0) { onLoop(); runActs(); }
+  if (s % 16 === 0) onBar();
+  const when = nextTime + (s % 2 ? SWING[S.swing] * stepDur() : 0);
+  for (const t of TRACKS) {
+    const cell = t.once.get(nextStep) || (ev && ev.thin && ev.thin[t.id] ? ev.thin[t.id][s] : ev && ev.off.has(t.id) ? null : t.cells[s]);
+    t.once.delete(nextStep);
+    if (cell && live(t)) sound(t, cell, when, nextStep);
   }
+  if (ev && ev.shots) for (const sh of ev.shots.get(nextStep) || []) shot(sh, when);
+  played.push({ n: nextStep, t: nextTime });
+  if (played.length > 64) played.shift();
+  nextStep++;
+  nextTime += stepDur();
 }
 function onBar() { barCount++; }
 
@@ -782,7 +786,8 @@ function onPhrase(samples) {
   if (first) { const all = new Float32Array(first.length + samples.length); all.set(first); all.set(samples, first.length); samples = all; }
   const most = Math.round(4 * io.sr);
   if (samples.length >= most) samples = samples.slice(0, most);
-  if (samples.length >= Math.min(most, 2 * io.sr) || makePhrase(samples, io.sr, io.ctx, { fine: true, dry: true }).cuts.length >= 3) { first = null; take(samples); return; }
+  const p = analyse(samples); // looked at once, and kept if it will do
+  if (samples.length >= Math.min(most, 2 * io.sr) || p.cuts.length >= 3) { first = null; take(samples, p); return; }
   first = samples;
   const settle = () => { // nothing more is coming: make do
     if (!first || bank.length) return;
@@ -793,8 +798,13 @@ function onPhrase(samples) {
   };
   firstTimer = setTimeout(settle, 5000);
 }
-function take(samples) {
-  const p = makePhrase(samples, io.sr, io.ctx, { fine: true });
+// Cutting a recording up takes long enough to hold up the loop, so the loop is scheduled a little further ahead first.
+function analyse(samples) {
+  if (playing && !HARNESS) pump(0.35);
+  return makePhrase(samples, io.sr, io.ctx, { fine: true, dry: true });
+}
+function take(samples, p = analyse(samples)) {
+  claim(p);
   bank.push(p);
   if (bank.length > 24) remove(bank.find((x) => x !== p && !TRACKS.some((t) => t.sounds.some((c) => c.phrase === x))) || bank[0], true);
   integrate(p); // a new sound is heard straight away; every other change waits for the loop to come round
@@ -1071,31 +1081,39 @@ const blink = (pos, target) => { const togo = target - pos; return togo > 0 && t
 // The front panel: the ring round play is the microphone while it records,
 // the bars are the loop, and each pad has a lamp: lit for what is happening,
 // blinking for what is about to.
+const shown = new Map(); // what each lamp, class and label was last set to: the page is only touched when one changes
+const show = (key, value, apply) => { if (shown.get(key) !== value) { shown.set(key, value); apply(value); } };
+const cls = (node, name, on) => show(node.id + '.' + name, !!on, (v) => node.classList.toggle(name, v));
+let barsCtx = null;
+function drawBars(spec, live) {
+  const c = $('outBars'), dpr = Math.min(2, devicePixelRatio || 1), w = c.clientWidth, h = c.clientHeight;
+  if (c.width !== Math.round(w * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); barsCtx = c.getContext('2d'); }
+  const g = barsCtx, n = 22, bw = (w + 4) / n;
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+  g.fillStyle = live ? '#FFD479' : '#3A4254';
+  for (let i = 0; i < n; i++) { const bh = Math.max(3, spec ? (spec[1 + i * 2] / 255) ** 1.5 * h : 0); g.fillRect(i * bw, h - bh, bw - 4, bh); }
+}
 function renderPanel(open) {
-  const level = open ? Math.max(0, Math.min(1, (levelDb + 70) / 60)) : 0;
-  $('micRing').setAttribute('stroke-dasharray', `${(level * 641).toFixed(0)} 641`);
-  $('play').classList.toggle('rec', open);
-  const spec = playing ? outLevels() : null, bars = $('outBars').children;
-  for (let i = 0; i < bars.length; i++) bars[i].style.height = Math.max(8, spec ? (spec[1 + i * 2] / 255) ** 1.5 * 100 : 0) + '%';
-  $('outBars').classList.toggle('live', playing && !manual);
-  const hint = bank.length || !listening ? '' : first || (seg && seg.active) ? 'Keep going' : 'Make some sounds';
-  if ($('hint').textContent !== hint) $('hint').textContent = hint;
+  const level = open ? Math.round(Math.max(0, Math.min(1, (levelDb + 70) / 60)) * 64) * 10 : 0;
+  show('ring', level, (v) => $('micRing').setAttribute('stroke-dasharray', `${v} 641`));
+  cls($('play'), 'rec', open);
+  const live = playing && !manual;
+  if (playing) { drawBars(outLevels(), live); shown.delete('bars'); } else show('bars', 0, () => drawBars(null, false));
+  show('hint', bank.length || !listening ? '' : first || (seg && seg.active) ? 'Keep going' : 'Make some sounds', (v) => { $('hint').textContent = v; });
   const pos = heardStep();
   // record: blinking when a gap is on its way, lit while it is recording
   const rec = $('rec'), hot = !!manual || (!!seg && seg.active);
-  rec.classList.toggle('on', open);
-  rec.classList.toggle('hot', hot);
-  rec.classList.toggle('next', !open && playing && !!ev && ev.name === 'stoptime' && !!ev.gap && blink(pos, ev.gap.from));
-  rec.setAttribute('aria-pressed', open);
+  cls(rec, 'on', open);
+  cls(rec, 'hot', hot);
+  cls(rec, 'next', !open && playing && !!ev && ev.name === 'stoptime' && !!ev.gap && blink(pos, ev.gap.from));
+  show('rec.pressed', open, (v) => rec.setAttribute('aria-pressed', v));
   // a fill or a gap waiting for the end of the loop is still the groove
   const waiting = !!ev && (ev.name === 'stoptime' || (ev.name === 'fill' && nextStep <= ev.cutAt));
   const now = !playing ? '' : !ev || waiting ? 'groove' : ev.name;
   const next = !playing ? '' : waiting && ev.name === 'fill' ? (blink(pos, ev.cutAt) ? 'fill' : '') : planned && blink(pos, nextLoop()) ? planned.id : '';
-  for (const b of $('events').children) {
-    b.classList.toggle('on', b.dataset.id === now);
-    b.classList.toggle('next', b.dataset.id === next && next !== now);
-    b.setAttribute('aria-pressed', b.dataset.id === now);
-  }
+  show('now', now, (v) => { for (const b of $('events').children) { b.classList.toggle('on', b.dataset.id === v); b.setAttribute('aria-pressed', b.dataset.id === v); } });
+  show('next', next === now ? '' : next, (v) => { for (const b of $('events').children) b.classList.toggle('next', b.dataset.id === v); });
 }
 // Change everything but the sounds and the settings: new chords, a new sound
 // and a new pattern for every part, and whatever it happens to be doing.
@@ -1141,7 +1159,6 @@ function buildUI() {
   $('openSettings').onclick = () => settings(true);
   $('closeSettings').onclick = $('scrim').onclick = () => settings(false);
   addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('sheet').hidden) settings(false); });
-  $('outBars').replaceChildren(...Array.from({ length: 22 }, () => el('i')));
   $('mic').onclick = () => listen(!listening);
   $('play').onclick = () => (playing ? stop() : play());
   $('tempo').oninput = (e) => { tempoTouched = true; setTempo(+e.target.value); };
@@ -1162,21 +1179,24 @@ function buildUI() {
   $('pickedDelete').onclick = () => { if (selected) { say(`Sound ${selected.id} thrown away.`); remove(selected); } };
   renderControls(); renderTransport(); renderBank(); renderKey();
 }
+// Thirty times a second is plenty for lamps and level bars; with nothing playing and nothing being recorded there is nothing to draw.
+let frames = 0;
 function frame() {
   requestAnimationFrame(frame);
-  $('level').style.width = Math.max(0, Math.min(1, (levelDb + 70) / 60)) * 100 + '%';
-  $('level').classList.toggle('loud', levelDb > threshold());
-  $('mic').classList.toggle('hearing', !!seg && seg.active);
+  if (frames++ % 2) return;
   // is it taking in sound right now?
   const now = io.ctx ? io.ctx.currentTime : 0, open = listening && (openAt(now) || (!!seg && seg.active));
-  const state = !listening ? 'off' : open ? 'open' : 'shut';
-  const label = { off: 'Mic is off', open: 'Recording', shut: playing ? 'Waiting for a gap' : 'Waiting for Record' }[state];
-  $('strip').dataset.state = state;
-  if ($('micLabel').textContent !== label) $('micLabel').textContent = label;
-  $('pickedPlay').textContent = heard && heard.p === selected ? 'Stop' : 'Hear it';
   renderPanel(open);
-  if (!$('sheet').hidden) draw();
+  if ($('sheet').hidden) return;
+  $('level').style.width = Math.max(0, Math.min(1, (levelDb + 70) / 60)) * 100 + '%';
+  cls($('level'), 'loud', levelDb > threshold());
+  cls($('mic'), 'hearing', !!seg && seg.active);
+  const state = !listening ? 'off' : open ? 'open' : 'shut';
+  show('strip', state, (v) => { $('strip').dataset.state = v; });
+  show('micLabel', { off: 'Mic is off', open: 'Recording', shut: playing ? 'Waiting for a gap' : 'Waiting for Record' }[state], (v) => { $('micLabel').textContent = v; });
+  show('pickedPlay', heard && heard.p === selected ? 'Stop' : 'Hear it', (v) => { $('pickedPlay').textContent = v; });
+  draw();
 }
 buildUI();
 frame();
-window.looper = { bank, S, TRACKS, T, get io() { return io; }, get floor() { return floorDb; }, change, history, add: take, hear: onPhrase, events: { ...Object.fromEntries(EVENTS.map((e) => [e.id, e.run])), stoptime: stopTime }, get planned() { return planned && planned.id; }, get pos() { return heardStep(); }, get ev() { return ev; }, get step() { return nextStep; }, get steps() { return steps; }, get harmony() { return harmony; } }; // for poking at from the console
+window.looper = { bank, S, TRACKS, T, get io() { return io; }, get floor() { return floorDb; }, change, history, add: take, hear: onPhrase, feed: onChunk, listen, tick, shuffle, reset, get nextTime() { return nextTime; }, get hearing() { return hearing; }, events: { ...Object.fromEntries(EVENTS.map((e) => [e.id, e.run])), stoptime: stopTime }, get planned() { return planned && planned.id; }, get pos() { return heardStep(); }, get ev() { return ev; }, get step() { return nextStep; }, get steps() { return steps; }, get harmony() { return harmony; } }; // for poking at from the console

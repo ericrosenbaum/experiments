@@ -236,3 +236,12 @@ chord at Sparser; one note a bar at Bare. The default tempo is 100.
 
 **Crazy solo accents (looper).** The crazy solo plays its accented and held
 notes with a second sound, from a different recording when there is one.
+
+**Testing the looper end to end.** `looper/test/harness.html` feeds a
+synthesised recording in through the microphone path, plays a fixed sequence
+of events with a seeded random generator, renders the result with an
+OfflineAudioContext and compares it, second by second, with
+`looper/test/expected.json`: which sounds were started (exactly) and the
+level of the audio (within a few percent). Open the page to run it and to
+listen to the render, or run `node tools/looper-harness.mjs` (add `--update`
+to accept the new output after a change that is meant to alter the sound).

@@ -9,9 +9,11 @@
 //   ?ec=0|1  ?out=el|ctx  ?session=auto|par
 export const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
-export function createAudioIO({ headphones = false, onChunk }) {
+// ctx: an audio context to use instead of making one (an OfflineAudioContext, for tests);
+// then there is no microphone, and whoever made it feeds onChunk themselves.
+export function createAudioIO({ headphones = false, onChunk, ctx: given = null }) {
   const Q = new URLSearchParams(location.search);
-  const loud = IOS && !headphones; // iOS, playing out of the loudspeaker
+  const loud = IOS && !headphones && !given; // iOS, playing out of the loudspeaker
   const cfg = {
     ec: (Q.get('ec') ?? (loud ? '1' : '0')) === '1',
     el: (Q.get('out') ?? (loud ? 'el' : 'ctx')) === 'el',
@@ -28,7 +30,7 @@ export function createAudioIO({ headphones = false, onChunk }) {
   // Call from a tap or click: browsers only start audio on a user gesture.
   io.ensure = () => {
     if (!io.ctx) {
-      const ctx = io.ctx = new AudioContext({ latencyHint: 'interactive' });
+      const ctx = io.ctx = given || new AudioContext({ latencyHint: 'interactive' });
       io.sr = ctx.sampleRate;
       io.master = ctx.createGain();
       const limiter = ctx.createDynamicsCompressor(); // many layered slices must not clip
@@ -56,12 +58,13 @@ export function createAudioIO({ headphones = false, onChunk }) {
       document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); });
     }
     if (!micStream && !busy) setSession('playback');
-    io.ctx.resume().catch(() => {});
+    if (!given) io.ctx.resume().catch(() => {});
     if (outEl && outEl.paused) outEl.play().catch(() => { if (outEl) io.fallback(); });
     return io.ctx;
   };
 
   io.openMic = async () => {
+    if (given) { io.ensure(); io.micOpen = true; return; }
     if (micStream || busy) return;
     busy = true;
     try {
