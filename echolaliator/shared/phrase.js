@@ -85,6 +85,7 @@ function finePoints(samples, sr, a, notes) {
 }
 
 let nextId = 1;
+export const resetIds = () => { nextId = 1; };
 // fine: cut the recording into as many usable pieces as possible (the looper)
 // dry: only to look at; it is given no number
 export function makePhrase(samples, sr, ctx, { fine = false, dry = false } = {}) {

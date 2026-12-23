@@ -88,11 +88,16 @@ main { max-width: 760px; margin: 0 auto; padding: 12px 12px calc(40px + env(safe
 main.panel { max-width: 440px; min-height: 100dvh; padding: 18px 20px calc(16px + env(safe-area-inset-bottom)); gap: 14px; }
 .icon { width: 48px; padding: 0; display: flex; align-items: center; justify-content: center; border-radius: 12px; }
 .icon .knob { fill: var(--panel); }
-.jump { position: relative; align-self: center; width: 148px; height: 148px; min-height: 0; padding: 0; border: 0; border-radius: 50%; background: none; flex-shrink: 0; }
+.tops { display: flex; align-items: center; justify-content: center; gap: 22px; }
+.round { width: 58px; height: 58px; min-height: 0; padding: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: var(--dim); flex-shrink: 0; }
+.round:disabled { opacity: 0.4; }
+.jump { position: relative; width: 148px; height: 148px; min-height: 0; padding: 0; border: 0; border-radius: 50%; background: none; flex-shrink: 0; }
 .jump svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .jump .track { fill: none; stroke: var(--well); stroke-width: 10; }
-.jump .ring { fill: none; stroke: var(--live); stroke-width: 10; stroke-linecap: round; }
+.jump .ring { fill: none; stroke: var(--danger); stroke-width: 10; stroke-linecap: round; }
 .jump .face { fill: var(--panel); stroke: var(--line2); }
+.jump.rec .face { stroke: var(--danger); }
+.jump:not(.rec) .ring { display: none; }
 .jump .go, .jump .halt { fill: var(--text); }
 .jump[data-state=on] .go, .jump[data-state=off] .halt { display: none; }
 .jump:disabled { opacity: 1; }
@@ -108,17 +113,16 @@ main.panel { max-width: 440px; min-height: 100dvh; padding: 18px 20px calc(16px 
 .pad .led { position: absolute; left: 13px; top: 50%; width: 10px; height: 10px; margin-top: -5px; border-radius: 50%; background: var(--well); box-shadow: inset 0 0 0 1px var(--line2); }
 .pad.on { border-color: var(--accent); background: #2B2718; }
 .pad.on .led { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
-.pad.next .led { animation: blink 0.5s steps(2, jump-none) infinite; }
-@keyframes blink { from { background: var(--accent); box-shadow: 0 0 8px var(--accent); } to { background: var(--well); box-shadow: inset 0 0 0 1px var(--line2); } }
+.pad.next .led { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
 .pad.rec { min-height: 84px; margin-bottom: 10px; font-size: 18px; font-weight: 600; }
 .pad.rec.on { border-color: var(--danger); background: #33201D; }
 .pad.rec.on .led { background: var(--danger); box-shadow: 0 0 8px var(--danger); }
-.pad.rec.next .led { animation-name: blinkrec; }
-@keyframes blinkrec { from { background: var(--danger); box-shadow: 0 0 8px var(--danger); } to { background: var(--well); box-shadow: inset 0 0 0 1px var(--line2); } }
+.pad.rec.next .led { background: var(--danger); box-shadow: 0 0 8px var(--danger); }
 .pad.rec.hot { background: var(--danger); border-color: var(--danger); color: #2A0A05; }
 .pad.rec.hot .led { background: #2A0A05; box-shadow: none; }
 .panel.idle .modes .pad { opacity: 0.45; }
 .foot { display: flex; gap: 8px; margin-top: auto; }
+.foot .spacer { flex: 1; }
 .flip { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 0; min-height: 48px; padding: 4px; border-radius: 26px; background: var(--bg); font-size: 14px; color: var(--dim); }
 .flip span { display: flex; align-items: center; justify-content: center; height: 100%; border-radius: 22px; }
 .flip[data-mode=speaker] span:first-child, .flip[data-mode=headphones] span:last-child { background: var(--well); color: var(--text); font-weight: 600; }
@@ -126,6 +130,5 @@ main.panel { max-width: 440px; min-height: 100dvh; padding: 18px 20px calc(16px 
 .start[hidden] { display: none; }
 .start button { min-height: 96px; padding: 0 40px; border-radius: 48px; font: 600 24px 'Space Grotesk', sans-serif; background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .start p { max-width: 300px; margin: 0; text-align: center; color: var(--dim); }
-@media (prefers-reduced-motion: reduce) { .pad.next .led { animation-duration: 1.2s; } }
 .sheet { display: flex; flex-direction: column; gap: 14px; }
 .sheet .strip { margin: 0; }

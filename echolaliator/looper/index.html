@@ -11,9 +11,17 @@
 </head>
 <body>
 <main class="panel idle" id="panel">
-  <button id="play" class="jump" data-state="off" aria-label="Play" disabled>
-    <svg aria-hidden="true" viewBox="0 0 216 216"><circle class="track" cx="108" cy="108" r="102"/><circle id="micRing" class="ring" cx="108" cy="108" r="102" stroke-dasharray="0 641" transform="rotate(-90 108 108)"/><circle class="face" cx="108" cy="108" r="88"/><path class="go" d="M90 72 L150 108 L90 144 Z"/><path class="halt" d="M82 74 h20 v68 h-20 Z M114 74 h20 v68 h-20 Z"/></svg>
-  </button>
+  <div class="tops">
+    <button id="shuffle" class="round" aria-label="Shuffle everything" title="New chords, new sounds and new patterns for every part" disabled>
+      <svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3.5"/><g fill="currentColor" stroke="none"><circle cx="8.2" cy="8.2" r="1.5"/><circle cx="15.8" cy="8.2" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="8.2" cy="15.8" r="1.5"/><circle cx="15.8" cy="15.8" r="1.5"/></g></svg>
+    </button>
+    <button id="play" class="jump" data-state="off" aria-label="Play" disabled>
+      <svg aria-hidden="true" viewBox="0 0 216 216"><circle class="track" cx="108" cy="108" r="102"/><circle id="micRing" class="ring" cx="108" cy="108" r="102" stroke-dasharray="0 641" transform="rotate(-90 108 108)"/><circle class="face" cx="108" cy="108" r="88"/><path class="go" d="M90 72 L150 108 L90 144 Z"/><path class="halt" d="M82 74 h20 v68 h-20 Z M114 74 h20 v68 h-20 Z"/></svg>
+    </button>
+    <button id="reset" class="round" aria-label="Start again" title="Throw away every sound, put the settings back, and record a first sound">
+      <svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5"/><path d="M4.5 4.5v4.2h4.2"/></svg>
+    </button>
+  </div>
 
   <div id="outBars" class="bars" role="img" aria-label="How loud the loop is"></div>
   <p id="hint" class="hint" aria-live="polite"></p>
@@ -24,7 +32,7 @@
   </div>
 
   <div class="foot">
-    <button id="modeToggle" class="flip" role="switch" aria-label="Headphones"><span>Speaker</span><span>Headphones</span></button>
+    <span class="spacer"></span>
     <button id="openSettings" class="icon" aria-label="Settings">
       <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/><circle class="knob" cx="9" cy="7" r="2.2"/><circle class="knob" cx="15" cy="12" r="2.2"/><circle class="knob" cx="8" cy="17" r="2.2"/></svg>
     </button>
@@ -42,9 +50,8 @@
 
   <section id="strip" class="strip" data-state="off" aria-label="Microphone">
     <button id="mic" class="mic" aria-pressed="false"><i></i><span id="micLabel">Mic is off</span></button>
-    <div class="meter" title="The line is how loud a sound has to be to be kept. It follows the room.">
+    <div class="meter">
       <div id="level"></div>
-      <input id="threshold" type="range" min="-70" max="-10" step="1" aria-label="Listening threshold: sound louder than this is kept">
     </div>
   </section>
 
@@ -72,10 +79,6 @@
 
   <section class="controls" aria-label="Controls">
     <div class="choice">
-      <span class="lab">Listening through</span>
-      <div><div id="mode" class="seg" role="group" aria-label="Speaker or headphones"></div><p id="modeHint" class="small"></p></div>
-    </div>
-    <div class="choice">
       <span class="lab">Tempo</span>
       <div class="tempo">
         <button id="slower" aria-label="Slower">−</button>
@@ -96,8 +99,7 @@
       <span class="lab">What it may do</span>
       <div id="switches" class="acts"></div>
     </div>
-    <p class="small">On the grid: tap a row's name to switch it off, tap a step to add or remove a hit, tap the dice to give that row a new sound and pattern. Yellow outlines are one-off hits, yellow dots are pitch bends. Events start on the next loop; a green box marks a silence left for you to fill. A recording is never longer than one loop.</p>
-    <button id="clear" class="danger">Throw everything away</button>
+    <p class="small">On the grid: tap a row's name to switch it off, tap a step to add or remove a hit, tap the dice to give that row a new sound and pattern. Yellow outlines are one-off hits, yellow dots are pitch bends. A green box marks a silence left for you to fill. A recording is never longer than one loop.</p>
     <p class="small">Other versions: <a href="../chat/">Chat</a> · <a href="../">First version</a></p>
   </section>
 </aside>
