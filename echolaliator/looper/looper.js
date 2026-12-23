@@ -688,7 +688,7 @@ function play() {
   nextStep = 0; barCount = 0; loopCount = 0; idle = 0; lastChange = 0; styleLoops = 0; played.length = 0;
   applyFx();
   nextTime = io.ctx.currentTime + 0.08;
-  if (!HARNESS) { timer = setInterval(() => pump(), 25); pump(); }
+  if (!HARNESS) { timer = setInterval(() => pump(document.hidden ? AWAY : 0), 25); pump(); }
   renderTransport();
 }
 function stop() {
@@ -704,7 +704,8 @@ function stop() {
 }
 // `extra` schedules further ahead than usual, before something slow is about to hold everything up.
 function pump(extra = 0) {
-  const ahead = io.ctx.currentTime + 0.12 + extra;
+  const now = io.ctx.currentTime, ahead = now + 0.12 + extra;
+  if (nextTime < now - 0.05) nextTime = now + 0.05; // it fell behind (the page was asleep): carry on from now, not with everything it missed at once
   while (nextTime < ahead) tick();
 }
 // Schedule one step.
@@ -726,6 +727,18 @@ function tick() {
   nextTime += stepDur();
 }
 function onBar() { barCount++; }
+// With the page in the background (another app, or the screen off) a browser runs timers once a second
+// or less, so the loop is scheduled several seconds ahead and goes on playing. If timers stop
+// altogether it runs out and falls silent, and picks up again when the page comes back.
+const AWAY = 4;
+document.addEventListener('visibilitychange', () => { if (playing && !HARNESS && document.hidden) pump(AWAY); });
+if (navigator.mediaSession && !HARNESS) { // the lock screen's play and pause
+  try {
+    navigator.mediaSession.metadata = new MediaMetadata({ title: 'Echolaliator looper' });
+    navigator.mediaSession.setActionHandler('play', () => { if (!playing) play(); });
+    navigator.mediaSession.setActionHandler('pause', () => { if (playing) stop(); });
+  } catch {}
+}
 
 const NONE = {};
 // The stretch of a piece of recording to go round and round for a note that outlasts it: its held note
