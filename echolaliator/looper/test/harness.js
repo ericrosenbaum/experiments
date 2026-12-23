@@ -207,7 +207,7 @@ const pass = problems.length === 0;
 document.getElementById('verdict').textContent = pass ? 'Pass: the output matches expected.json.' : `Fail: ${problems.length} difference${problems.length === 1 ? '' : 's'}.`;
 document.getElementById('verdict').className = pass ? 'pass' : 'fail';
 document.getElementById('out').textContent = [...problems.slice(0, 40), '', 'timing (ms): ' + JSON.stringify(timing), 'sequence: ' + say.join(', '), '', new URLSearchParams(location.search).has('update') ? JSON.stringify(result) : `${result.sounds} sounds started, at most ${most} at once, ${secs} seconds rendered`].join('\n');
-window.harness = { pass, problems, result, timing, starts };
+window.harness = { pass, problems, result, timing, starts, audio };
 
 // ---- and to hear it ----
 let ac = null, src = null;

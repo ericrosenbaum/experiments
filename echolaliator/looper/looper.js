@@ -77,7 +77,7 @@ const STYLES = [
   { id: 'dub', label: 'Dub', bpm: 76, swing: 0.33, echo: { steps: 3, feedback: 0.62, level: 0.9, wobble: 0.006, late: 0.985 }, w: { dropout: 2, sample: 2, drop: 0, wild: 0.3 },
     fx: { bass: { lp: 420, thick: 2, gain: 1.15 }, lead: { echo: 0.8 }, chord: { echo: 0.2 }, snare: { echo: 0.3 } } },
   { id: 'ambient', label: 'Ambient', bpm: 72, echo: { steps: 6, feedback: 0.5, level: 0.6 }, fills: false, w: { drop: 0, wild: 0, fill: 0 },
-    fx: { bass: { sus: true, att: 0.3, rel: 0.6, lp: 500 }, chord: { sus: true, att: 0.45, rel: 1.2, verb: 0.6 }, lead: { sus: true, att: 0.06, rel: 0.5, verb: 0.5, echo: 0.35 }, hat: { verb: 0.4, gain: 0.7 }, snare: { verb: 0.5 }, kick: { verb: 0.2 } } },
+    fx: { bass: { sus: true, att: 0.3, rel: 0.6, lp: 500, gain: 0.8 }, chord: { sus: true, att: 0.45, rel: 1.2, verb: 0.6, gain: 0.75 }, lead: { sus: true, att: 0.06, rel: 0.5, verb: 0.5, echo: 0.35, gain: 0.85 }, hat: { verb: 0.4, gain: 0.7 }, snare: { verb: 0.5 }, kick: { verb: 0.2 } } },
   { id: 'minimal', label: 'Minimal', bpm: 132, echo: { steps: 3, feedback: 0.3, level: 0.4 }, fills: false, w: { wild: 0, drop: 0.5 },
     fx: { lead: { echo: 0.3 }, chord: { echo: 0.12 } } },
 ];
@@ -741,14 +741,21 @@ if (navigator.mediaSession && !HARNESS) { // the lock screen's play and pause
 }
 
 const NONE = {};
-// The stretch of a piece of recording to go round and round for a note that outlasts it: its held note
-// if it has one, and a whole number of its waves long, so that the join does not buzz.
+// A note that outlasts its piece of recording is played from a short loop made from the piece: its
+// held note if it has one, a whole number of its waves long, with the end faded into what came just
+// before the start, so that going round it does not click. Made once for each piece.
 function sustain(c) {
-  const h = c.held, a = h ? h.t + 0.03 : c.t + 0.03;
-  let len = Math.min(0.4, h ? Math.max(0.06, h.dur - 0.06) : Math.max(0.04, c.dur * 0.6));
+  if (c.round) return c.round;
+  const h = c.held, sr = io.sr, x = c.phrase.buffer.getChannelData(0);
+  let len = Math.min(0.8, h ? Math.max(0.06, h.dur - 0.06) : Math.max(0.04, c.dur * 0.6));
   if (c.pitch != null) { const wave = 1 / (440 * 2 ** ((c.pitch - 69) / 12)); len = Math.max(wave, Math.round(len / wave) * wave); }
-  const end = Math.min(c.phrase.duration - 0.005, a + len);
-  return [Math.max(0, end - len), end];
+  const n = Math.max(64, Math.round(len * sr)), a = Math.max(0, Math.min(Math.round(((h ? h.t : c.t) + 0.03) * sr), x.length - n));
+  const fade = Math.min(Math.round(0.03 * sr), n >> 1, a), out = new Float32Array(n);
+  for (let i = 0; i < n; i++) out[i] = x[a + i];
+  for (let k = 0; k < fade; k++) { const w = (k + 1) / (fade + 1), i = n - fade + k; out[i] = out[i] * (1 - w) + x[a - fade + k] * w; }
+  const buffer = io.ctx.createBuffer(1, n, sr);
+  buffer.copyToChannel(out, 0);
+  return (c.round = { buffer, loop: [0, n / sr] });
 }
 // The key note, in the octave nearest to a given pitch.
 const keyMidi = (near) => (keyPc == null ? near : near + ((((keyPc - near) % 12) + 18) % 12) - 6);
@@ -790,9 +797,8 @@ function sound(t, cell, when, n) {
       while (own - target > 12) target += 12;
       const rate = 2 ** ((target - own) / 12);
       io.play({
-        ...route, buffer: c.phrase.buffer, when: when + i * (cell.roll || 0), offset: from, rate,
+        ...route, ...(held ? { ...sustain(c), offset: 0 } : { buffer: c.phrase.buffer, offset: from }), when: when + i * (cell.roll || 0), rate,
         dur: held ? Math.min(Math.max(cell.len * sd, 0.5), room) : Math.min((end - from) / rate, Math.max(cell.len * sd * 1.8, 0.5), room),
-        loop: held ? sustain(c) : null,
         gain: (c.gain * cell.v ** 1.6 * 0.55 * (i === 0 || i === k - 1 ? 1 : 0.8) * level) / Math.sqrt(k),
       });
     });
@@ -831,9 +837,8 @@ function sound(t, cell, when, n) {
     const from = c.t, end = c.phrase.duration, want = cell.len * sd * (cell.len >= 2 ? 1.7 : 1.25);
     const long = held && want > (end - from) / rate; // longer than the recording goes on: go round its held part
     io.play({
-      ...route, buffer: c.phrase.buffer, when, offset: from, rate,
+      ...route, ...(long ? { ...sustain(c), offset: 0 } : { buffer: c.phrase.buffer, offset: from }), when, rate,
       dur: long ? Math.min(cell.len * sd, room) : Math.min((end - from) / rate, want, room),
-      loop: long ? sustain(c) : null,
       gain: c.gain * cell.v ** 1.6 * (t.id === 'bass' ? 0.9 : 0.75) * level,
       scoop: S.bends ? cell.scoop : 0, fall: S.bends ? cell.fall : 0,
     });
@@ -1352,4 +1357,4 @@ function frame() {
 }
 buildUI();
 frame();
-window.looper = { bank, S, TRACKS, T, get io() { return io; }, get floor() { return floorDb; }, change, history, add: take, hear: onPhrase, STYLES, setStyle, get style() { return STYLE.id; }, get nextStyle() { return nextStyle && nextStyle.id; }, feed: onChunk, listen, tick, shuffle, reset, get nextTime() { return nextTime; }, get hearing() { return hearing; }, events: { ...Object.fromEntries(EVENTS.map((e) => [e.id, e.run])), stoptime: stopTime }, get planned() { return planned && planned.id; }, get pos() { return heardStep(); }, get ev() { return ev; }, get step() { return nextStep; }, get steps() { return steps; }, get harmony() { return harmony; } }; // for poking at from the console
+window.looper = { bank, S, TRACKS, T, get io() { return io; }, get floor() { return floorDb; }, change, history, add: take, hear: onPhrase, sustain, STYLES, setStyle, get style() { return STYLE.id; }, get nextStyle() { return nextStyle && nextStyle.id; }, feed: onChunk, listen, tick, shuffle, reset, get nextTime() { return nextTime; }, get hearing() { return hearing; }, events: { ...Object.fromEntries(EVENTS.map((e) => [e.id, e.run])), stoptime: stopTime }, get planned() { return planned && planned.id; }, get pos() { return heardStep(); }, get ev() { return ev; }, get step() { return nextStep; }, get steps() { return steps; }, get harmony() { return harmony; } }; // for poking at from the console
