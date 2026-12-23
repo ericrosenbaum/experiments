@@ -11,7 +11,7 @@ import { makePhrase, pitchColor } from '../shared/phrase.js';
 import { Pulse, rises, findLag } from './pulse.js';
 import { syllabify, isSound, sequenceText } from './syllables.js';
 import { makeMoves, newState } from './moves.js';
-import { makeSpeaker, asText } from './sentences.js';
+import { prepare, runsOf, SURE } from './utter.js';
 import { render, planBars } from './render.js';
 import { createWords } from './words.js';
 
@@ -33,10 +33,7 @@ const save = () => localStorage.setItem(STORE, JSON.stringify(S));
 const bank = [];
 const pulse = new Pulse();
 let seg = null, started = false;
-// the words its sentences are made from: fetched once, and until they arrive it answers without them
-let speaker = null;
-fetch(new URL('./lexicon-en.json', import.meta.url)).then((r) => r.json()).then((lex) => { speaker = makeSpeaker(lex); }).catch(() => {});
-const moves = makeMoves(Math.random, () => speaker), memory = newState();
+const moves = makeMoves(), memory = newState(), answers = [];
 let speakFrom = 0, speakUntil = 0; // audio-clock times of the answer now playing
 let roundTrip = 0.08, measured = false;
 const lags = [];
@@ -110,6 +107,8 @@ function onPhrase(samples, meta) {
     else if (ev === 'lost') addSys('Lost the beat. Answering straight away again.');
   }
   const plan = answer(moves.choose(p, bank, memory));
+  answers.push(plan);
+  if (answers.length > 30) answers.shift();
   plan.length = p.duration;
   speak(plan, meta);
   listenForWords(p); // after the answer is on its way
@@ -131,15 +130,11 @@ async function listenForWords(p) {
   if (!S.words || p.duration < 0.35 || !p.sounds.some((s) => s.cls === 'tone')) return;
   const found = await words.transcribe(p.samples, io.sr);
   if (!found.length || !bank.includes(p)) return;
-  // the recogniser's times run on through silences: keep each word to where there is sound
-  for (const w of found) {
-    for (const s of p.syl) {
-      if (isSound(s)) continue;
-      if (s.t <= w.t && s.t + s.dur > w.t) { const d = Math.min(w.dur - 0.06, s.t + s.dur - w.t); w.t += d; w.dur -= d; }
-      else if (s.t > w.t + 0.08 && s.t < w.t + w.dur) w.dur = s.t - w.t;
-    }
-  }
-  p.words = found.filter((w) => w.dur >= 0.05).map((w, index) => ({ ...w, index, phrase: p }));
+  // if the second model cannot find the words in the sound, it was probably not speech
+  if (found.reduce((s, w) => s + w.score, 0) / found.length < SURE) return;
+  p.utt = prepare(p.samples, io.sr, found); // its words, and where it is safe to cut between them
+  p.utt.phrase = p;
+  p.utt.runs = runsOf(p.utt);
   if (p.turn.isConnected) p.turn.append(el('p', 'said', `“${found.map((w) => w.text).join(' ')}”`));
 }
 
@@ -208,9 +203,9 @@ function addTurn({ who, label, bars, note, meta, replay, text, said }) {
   t.append(b);
   if (text) t.append(el('p', 'said', `“${text}”`));
   if (said) {
-    // the words it had recordings of are marked; the rest it made up
+    // the runs of your words it is made of, with a mark at each join
     const line = el('p', 'said', '“');
-    asText(said.map((x) => ({ w: x.text, after: x.after }))).split(' ').forEach((w, i) => line.append(i ? ' ' : '', said[i].own ? el('b', '', w) : w));
+    said.forEach((run, i) => line.append(i ? el('i', '', ' / ') : '', run.join(' ')));
     line.append('”');
     t.append(line);
   }
@@ -312,4 +307,4 @@ function frame() {
 
 buildUI();
 frame();
-window.chat = { bank, S, pulse, io, moves, memory, words, onPhrase, get roundTrip() { return roundTrip; } }; // for poking at from the console
+window.chat = { bank, S, pulse, io, moves, memory, words, answers, onPhrase, get roundTrip() { return roundTrip; } }; // for poking at from the console

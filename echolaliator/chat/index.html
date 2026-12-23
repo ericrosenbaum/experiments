@@ -22,10 +22,10 @@
   <section id="hero" class="hero">
     <h2>You make a sound. It makes a sound.</h2>
     <p>Clap, tap, sing, whistle, say something. When you stop, it answers straight away, for about as long as you did, using only sounds you have made.</p>
-    <p>It hears each sound as a shape and a string of syllables: tones, noises and silences. Mostly it answers with a sentence of its own, made up on the spot, in words built from your syllables. If you speak, it picks up your words a moment later and uses your own voice for any word it has heard you say.</p>
-    <p>Now and then it plays with your sound instead: it rearranges it, imitates you with pieces of older sounds, mocks you, stutters, or breaks down.</p>
+    <p>Speak to it, and after a few things you have said it starts saying new things back: pieces of your own sentences, cut where there is a clean break between words and joined to pieces of other sentences. It only ever says words you said, in runs you said them in.</p>
+    <p>It works out your words a moment after each answer, so it is always one step behind. Until it has speech to work with, and for sounds that are not speech, it plays with the sound itself: rearranging its syllables, imitating it with older sounds, mocking, stuttering, breaking down.</p>
     <button id="heroStart" class="primary big">Start</button>
-    <p class="small">It will ask to use your microphone. Sounds stay in this tab; the word recogniser (about 70 MB, downloaded once) runs in it too. No headphones needed: it stops listening while it plays.</p>
+    <p class="small">It will ask to use your microphone. Sounds stay in this tab; the speech models (about 165 MB, downloaded once) runs in it too. No headphones needed: it stops listening while it plays.</p>
   </section>
   <div id="turns" class="turns"></div>
   <div id="live" class="turn you" hidden>
@@ -51,7 +51,7 @@
     <p class="small">Shorter is snappier, but it may answer between two hits of a slow rhythm.</p>
 
     <label class="check"><input id="lock" type="checkbox"><span>Answer on the beat<span class="small">When your sounds fall on a steady beat, its answers wait for the next one.</span></span></label>
-    <label class="check"><input id="words" type="checkbox"><span>Pick up words<span class="small">After each answer it works out what you said, for use in later answers. It never waits for this. Recogniser: <span id="model">not loaded</span>.</span></span></label>
+    <label class="check"><input id="words" type="checkbox"><span>Pick up words<span class="small">After each answer it works out what you said and where each word is, for use in later answers. It never waits for this. English only. Speech models: <span id="model">not loaded</span>.</span></span></label>
     <label class="check"><input id="headphones" type="checkbox"><span>I am wearing headphones<span class="small">Then it keeps listening while it plays, and you can talk over it.</span></span></label>
 
     <h3>Under the bonnet</h3>

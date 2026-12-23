@@ -9,7 +9,7 @@ There are three versions, each at its own address:
 | Address | What it is |
 |---|---|
 | `/` | The first version, everything in one place: answering modes you pick, loops, speech, memory files. |
-| `chat/` | You make a sound, it makes a sound. It hears each sound as an envelope shape and a string of syllables, and answers for about as long as you did, nearly always with a sentence of its own: a random first-person sentence said in words built from your syllables, or in your own voice for words it has heard you say. Now and then it plays with your sound instead: rearranging, imitating, mocking, stuttering, glitching. |
+| `chat/` | You make a sound, it makes a sound, for about as long as you did. Speak to it and it says new things made from pieces of what you have said, cut and joined only where the words have a clean break. For other sounds, and until it has speech to work with, it plays with the sound itself: rearranging its syllables, imitating, mocking, stuttering, glitching. |
 | `looper/` | Headphones on. Every sound goes into a bank, is cut into notes, and is worked into a loop that never stops: drums with accents and ghost notes, bass, chords, a melody. |
 
 No build step: open `index.html` from any static server (the microphone needs
@@ -61,9 +61,10 @@ Both are built from the pieces in `shared/` plus `analysis.js`.
 | `chat/syllables.js` | a recording as an envelope shape and a sequence of syllables (`syllabify`) |
 | `chat/moves.js` | the ways of answering, and the rule that picks one (`choose`) |
 | `chat/render.js` | a plan (pieces of recordings, each shifted, bent, reversed or crushed) made into samples |
-| `chat/sentences.js` | the first-person grammar and the sentence generator (`makeSpeaker`) |
-| `chat/lexicon-en.json` | about 10,000 English nouns, verbs, adjectives and adverbs, built by `tools/build-lexicon.mjs` |
-| `chat/words.js`, `chat/words-worker.js` | speech recognition in a worker (Whisper tiny, via transformers.js) |
+| `chat/utter.js` | things you said as words with safe places to cut (`prepare`, `runsOf`), and new utterances made from them (`compose`) |
+| `chat/align.js` | pinning known words to the audio (CTC forced alignment) |
+| `chat/words.js`, `chat/words-worker.js` | speech in a worker: Whisper tiny for the words, wav2vec2 for where they are (via transformers.js) |
+| `tools/validate-speech.mjs` | the round-trip check described below |
 | `chat/pulse.js` | finding a beat in your onsets (`fitGrid`, `Pulse`) and measuring the round trip (`findLag`) |
 | `looper/pattern.js` | pattern generators: drums, bass, chords, melodies, sung tunes laid on the grid, fills and solos |
 | `looper/looper.js` | casting sounds to parts, the scheduler, changes over time, events, the bank and the grid |
@@ -86,16 +87,13 @@ blip, struck, swelling, steady, arched, rippling or bursts. Both are shown
 under each of your sounds.
 
 **How it answers (chat).** Every answer is made only of your recordings and
-lasts about as long as the sound it answers. About 85 times in 100 the answer
-is a sentence; otherwise it is one of the other moves in the table, weighted
-by the shape and the sequence of your sound (a blip or a struck sound leans
-towards stutter and glitch, a steady or swelling one towards a question or
-mockery, bursts towards imitation and rearranging). Three times in ten, the
-end of an answer is also bent up into a question or put a few semitones out.
+lasts about as long as the sound it answers. If it has speech to work with,
+85 times in 100 it says something (below). Otherwise it is one of the moves
+in the table, weighted by the shape and the sequence of your sound.
 
 | Move | What it does |
 |---|---|
-| It says | a sentence of its own (below) |
+| It says | a new utterance made from pieces of things you said (below) |
 | Imitation | your sound made again from pieces of older sounds: for each syllable the most similar piece (kind, pitch, length, brightness), at your times and loudness |
 | Rearranged | your own syllables in another order; the silences stay put |
 | Spliced | every other syllable swapped for one from another sound, or the front of yours with the back of another |
@@ -104,40 +102,55 @@ end of an answer is also bent up into a question or put a few semitones out.
 | Stutter | one syllable caught and repeated two to four times before the rest |
 | Glitch | bits stuck repeating, backwards, crushed, skipping, slowing down or missing |
 | Gibberish | syllables from many sounds grouped into words, with no sentence behind them |
-| Your words | words you have said at different times, put in an order of its own |
 
-**Sentences (chat).** `sentences.js` holds a context-free grammar written in
-the first person ("I VP", "my N VP3", "when I VP, I VP", "why do I VP?" and
-so on). A sentence is made by expanding it at random, with rules that go
-deeper made less likely the deeper it already is. Its open slots are filled
-from `lexicon-en.json`. Verbs go only where they fit: one that takes an
-object, takes none, takes "that ...", or takes "to ...". Sixty sentences are
-tried and the one that would take closest to the length of your sound is
-kept (a very short sound gets "Me?" or "I adjust."; a long one gets two or
-three sentences). A word you have been heard to say is preferred for a slot
-it fits, and sentences with your words in them are favoured.
-
-To say the sentence, each word is your own recording of that word if there
-is one. Otherwise it is a made-up word: one of your syllables for each
-syllable of the English word, and the same made-up word every time that word
-comes round, so it builds up a vocabulary. The sentence falls at a full
-stop and rises at a question mark. The text is shown above the answer with
-your own words underlined.
-
-**The words (chat).** `tools/build-lexicon.mjs` builds the lexicon from
-WordNet 3.1 (Princeton University): every word that WordNet's tagged texts
-use as a noun, verb, adjective or adverb at least twice, which keeps the
-commoner ones (4,800 nouns, 2,400 verbs, 2,300 adjectives, 600 adverbs).
-Proper names, numbers and a list of offensive or upsetting words are left
-out. Verb frames come from WordNet; verb forms and plurals from the
-compromise library, at build time only.
-
-**Hearing words (chat).** After an answer has started, the recording (if it has a
-tone in it) is queued for the recogniser, which runs in a worker and sends
-back words with times. Nothing waits for it. The words appear under your
-sound when they arrive and are there for later answers. The model is about
-70 MB and is downloaded once, on the first Start; it can be switched off in
+**Speech (chat).** After an answer has started, the recording (if it has a
+tone in it) goes to a worker. Nothing waits for it; the words appear under
+your sound when they are ready. Two models run there, about 165 MB together,
+downloaded once on the first Start. English only. It can be switched off in
 Settings.
+
+1. Whisper tiny says what the words were.
+2. wav2vec2 gives, for every 20 ms, how likely each letter is, and `align`
+   finds the best path through those frames that spells the words in order.
+   That gives each word a start, an end and a score (how sure the model is
+   that those letters are there). If the average score is low the recording
+   is taken not to be speech.
+3. `prepare` puts the cut between two words at the quietest point between
+   them, and calls the cut *clean* if the level there dips well below both
+   words and both words score well.
+4. `runsOf` lists every stretch of one to six words that starts and ends at
+   a clean cut. A word on its own must be at least four letters and 0.3 s.
+
+Whisper's own word times are not used. On short recordings they came out a
+third of a second or more late, with end times running far past the end of
+the recording, so every cut landed in the next word.
+
+**Saying something new (chat).** `compose` tries 120 combinations of one to
+four runs and keeps the best: close to the length of your sound, starting
+with the start of something you said and ending with the end of something,
+joined on a shared word where it can ("... I had to" + "to do that"), with
+no run following the one it followed originally, nothing said twice, and
+words it has used lately counted against it. The runs are brought to one
+loudness and played with 70 ms between them, untouched otherwise. The text
+is shown with a mark at each join.
+
+**Checking it (chat).** `tools/validate-speech.mjs` runs the same code on
+recordings: transcribe, align, cut, put back together, and transcribe again
+with a larger recogniser (Whisper base). On seven public clips (290 words,
+five speakers):
+
+| | words heard right |
+|---|---|
+| cut at Whisper's word times, put back in order (the old way) | 63% |
+| the same with runs of 2 to 4 words shuffled | about 20% |
+| every word cut at aligned boundaries, put back in order | 83% |
+| new utterances from `compose` | 81% |
+| answers the chat itself played in a browser run (12 answers, 128 words) | 80%, half of them word for word |
+
+Part of what is missing is the first transcription's own mistakes (it writes
+"am I fellow" where the larger model hears "my fellow") and spellings ("want
+to" for "wanna"). Single words shuffled stay hard to make out (about 40%),
+which is why it works in runs.
 
 **Hearing a new sound straight away (looper).** The scheduler reads each step
 about a tenth of a second before it sounds, so a part recast to a new sound
