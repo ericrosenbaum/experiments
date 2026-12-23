@@ -223,6 +223,190 @@ export function leadFromTune(tune, steps, stepDur, keyMidi, scale) {
   return cells;
 }
 
+// ---------- styles ----------
+// Each style writes its own patterns. Beyond the usual fields a cell may carry
+//   wub   the bass wobbles: its filter opens and shuts once every `wub` steps
+//   echo, verb   how much of this note goes to the echo and to the hall
+// (see fx.js, and sound() in looper.js).
+const S7 = (n) => (n === 5 ? SHAPES5 : SHAPES7);
+const hit = (v, len = 1, more) => ({ v, len, ...more });
+const perChord = (steps, h, make) => { // one cell at the start of each chord of the progression
+  const cells = empty(steps);
+  for (let s = 0; s < steps; s += h.seg) cells[s] = make(rootAt(h, s), s);
+  return cells;
+};
+export const STYLE_GEN = {
+  // Dubstep: half-time drums (the snare on the third beat), a bass of long notes that wobble at changing speeds and dive.
+  dubstep: {
+    kick(steps) {
+      const extra = any([[], [10], [11], [14], [6, 10]]);
+      return bars(steps, (b) => new Map([[0, hit(1, 2)], ...(b % 2 && chance(0.5) ? any([[3], [6], [10, 11]]) : extra).map((s) => [s, hit(0.8, 2)])]));
+    },
+    snare(steps, o) {
+      return bars(steps, () => {
+        const m = new Map([[8, hit(1, 3)]]);
+        if (o.density > 0 && chance(0.35)) m.set(15, hit(0.4));
+        if (o.dynamics && chance(0.3)) m.set(any([5, 7, 11]), hit(0.22));
+        return m;
+      });
+    },
+    hat(steps) {
+      const kind = any(['eighths', 'offbeats', 'threes']), roll = chance(0.5);
+      return bars(steps, (b) => {
+        const m = new Map();
+        if (kind === 'eighths') for (let s = 0; s < 16; s += 2) m.set(s, hit(s % 4 === 2 ? 0.7 : 0.35));
+        else for (const s of kind === 'offbeats' ? [2, 6, 10, 14] : [0, 3, 6, 8, 11, 14]) m.set(s, hit(0.55));
+        if (roll && b === steps / 16 - 1) for (let s = 12; s < 16; s++) m.set(s, hit(0.3 + 0.15 * (s - 12), 1, { then: { v: 0.3 } }));
+        return m;
+      });
+    },
+    bass(steps, o, h, n) {
+      const shape = any([[[0, 8], [8, 8]], [[0, 6], [6, 2], [8, 8]], [[0, 4], [4, 4], [8, 6], [14, 2]], [[0, 8], [8, 4], [12, 4]], [[0, 3], [3, 3], [6, 2], [8, 8]]]);
+      const cells = empty(steps);
+      for (let b = 0; b < steps / 16; b++) shape.forEach(([s, len], i) => {
+        const root = rootAt(h, b * 16 + s), last = i === shape.length - 1;
+        const cell = { v: 1, len, deg: i > 0 && chance(0.3) ? any([root + n, root + 1, root + 4]) : root, wub: any([4, 2, 2, 1, 4 / 3, 8]) };
+        if (last && chance(0.45)) cell.fall = any([-12, -24]); // the dive
+        else if (chance(0.12)) cell.scoop = -12;
+        cells[b * 16 + s] = cell;
+      });
+      return cells;
+    },
+    chord(steps, o, h, n) {
+      const where = any([[4], [14], [4, 14], [6]]), shape = any(S7(n)[3]);
+      let prev = null;
+      return bars(steps, (b) => new Map(where.map((s) => [s, hit(0.6, 1, { degs: (prev = voicing(shape, rootAt(h, b * 16 + s), n, prev)) })])));
+    },
+    lead(steps, o, h, n, bends) {
+      const where = any([[0, 3], [6, 7], [10, 11, 12], [14], [0, 6, 7]]), cells = empty(steps);
+      let deg = n + any([0, 2, 4]);
+      for (let b = 0; b < steps / 16; b++) where.forEach((s, i) => {
+        deg = toChord(deg + any([-2, -1, 1, 2]), rootAt(h, b * 16 + s), n);
+        const last = i === where.length - 1, cell = hit(last ? 0.95 : 0.7, last ? 4 : 1, { deg });
+        if (bends && last) cell.fall = any([-12, -12, -24]);
+        cells[b * 16 + s] = cell;
+      });
+      return cells;
+    },
+  },
+  // Dub: reggae. The kick and rim land together on the third beat, the chords chop the off-beats, the bass
+  // plays a short tune and then leaves room, and a few notes of melody are thrown into the echo.
+  dub: {
+    kick(steps) {
+      const steppers = chance(0.25);
+      return bars(steps, () => new Map(steppers ? [0, 4, 8, 12].map((s) => [s, hit(0.85, 2)]) : [[8, hit(1, 3)], ...(chance(0.3) ? [[15, hit(0.5)]] : [])]));
+    },
+    snare(steps) {
+      const ghost = chance(0.6) ? any([6, 7, 14, 15]) : -1;
+      return bars(steps, (b) => new Map([[8, hit(0.85, 2)], ...(ghost >= 0 && (b > 0 || chance(0.5)) ? [[ghost, hit(0.35)]] : [])]));
+    },
+    hat(steps) {
+      const skip = chance(0.5) ? any([3, 7, 11, 15]) : -1;
+      return bars(steps, () => {
+        const m = new Map();
+        for (let s = 0; s < 16; s += 2) m.set(s, hit(s % 4 === 2 ? 0.75 : 0.38));
+        if (skip >= 0) m.set(skip, hit(0.28));
+        return m;
+      });
+    },
+    bass(steps, o, h, n) {
+      const shape = any([[[0, 3], [3, 1], [4, 2], [6, 2]], [[0, 2], [3, 1], [4, 2], [7, 1], [8, 2]], [[0, 4], [6, 2], [8, 2], [10, 2]], [[0, 2], [2, 2], [4, 3]], [[0, 3], [3, 3], [6, 2], [10, 2]]]);
+      const moves = shape.map((_, i) => (i === 0 ? 0 : any([0, 2, 4, 4, -3, n])));
+      const cells = empty(steps);
+      for (let b = 0; b < steps / 16; b++) shape.forEach(([s, len], i) => { cells[b * 16 + s] = hit(i === 0 ? 1 : 0.85, len, { deg: rootAt(h, b * 16 + s) + moves[i] }); });
+      return cells;
+    },
+    chord(steps, o, h, n) {
+      const twice = chance(0.35), shape = any(S7(n)[3]);
+      let prev = null;
+      return bars(steps, (b) => {
+        const m = new Map();
+        for (const s of [4, 12]) {
+          const degs = prev = voicing(shape, rootAt(h, b * 16 + s), n, prev);
+          m.set(s, hit(0.7, 1, { degs }));
+          if (twice) m.set(s + 1, hit(0.45, 1, { degs }));
+        }
+        if (b === steps / 16 - 1 && chance(0.6)) m.get(12).echo = 0.7; // the last chop is thrown into the echo
+        return m;
+      });
+    },
+    lead(steps, o, h, n) {
+      const where = any([[0, 2, 3], [0, 3], [1, 2, 4], [0, 1, 3, 6], [8, 10, 11]]), steps0 = where.map(() => any([0, 2, 4, 2, -1]));
+      const cells = empty(steps);
+      for (let b = 0; b < steps / 16; b++) where.forEach((s, i) => {
+        cells[b * 16 + s] = hit(i === 0 ? 0.9 : 0.7, i === where.length - 1 ? 2 : 1, { deg: toChord(n + steps0[i], rootAt(h, b * 16 + s), n), echo: 0.8 });
+      });
+      return cells;
+    },
+  },
+  // Ambient: no beat to speak of. Soft irregular ticks in a figure that repeats, long chords and bass notes
+  // that swell in, and a slow melody up high.
+  ambient: {
+    kick(steps) { const cells = empty(steps); if (steps > 16 || chance(0.5)) cells[0] = hit(0.45, 4); return cells; },
+    snare(steps) {
+      const where = any([[3, 10], [6, 11, 14], [5, 14], [10]]), vs = where.map(() => 0.2 + rnd() * 0.12);
+      return bars(steps, () => new Map(where.map((s, i) => [s, hit(vs[i], 2)])));
+    },
+    hat(steps) {
+      const groups = any([[3, 3, 2, 3, 3, 2], [2, 3, 2, 3, 3, 3], [3, 2, 2, 3, 2, 2, 2], [5, 3, 3, 5]]), at = [];
+      let s = 0;
+      for (const g of groups) { at.push([s, 0.16 + rnd() * 0.24, chance(0.25)]); s += g; }
+      return bars(steps, () => new Map(at.map(([x, v, flutter]) => [x, hit(v, 1, flutter ? { then: { v: v * 0.6 } } : null)])));
+    },
+    bass(steps, o, h) { return perChord(steps, h, (root) => hit(0.75, Math.min(16, h.seg), { deg: root })); },
+    chord(steps, o, h, n) {
+      const shape = any([...S7(n)[4], ...S7(n)[5]]);
+      let prev = null;
+      return perChord(steps, h, (root) => hit(0.62, Math.min(16, h.seg), { degs: (prev = voicing(shape, root, n, prev)), roll: 0.09 }));
+    },
+    lead(steps, o, h, n, bends) {
+      const where = any([[0, 6], [2, 10], [0, 5, 10], [4, 12], [0, 8]]), cells = empty(steps);
+      let deg = n + any([0, 2, 4]);
+      for (let b = 0; b < steps / 16; b++) where.forEach((s, i) => {
+        deg += any([1, -1, 2, -2, 4, -3]);
+        deg = toChord(Math.max(2, Math.min(n + 6, deg)), rootAt(h, b * 16 + s), n);
+        const cell = hit(0.7, Math.min(8, (i + 1 < where.length ? where[i + 1] : 16) - s), { deg });
+        if (bends && chance(0.5)) cell.scoop = -2;
+        cells[b * 16 + s] = cell;
+      });
+      return cells;
+    },
+  },
+  // Minimal: a steady pulse, a short figure of notes going round against the bar, chords repeated in a swell.
+  // What changes it over time is in looper.js: the figure gains notes and slips a step at a time.
+  minimal: {
+    kick(steps) { const where = any([[0, 6, 12], [0, 8], [0, 6, 10]]); return bars(steps, () => new Map(where.map((s) => [s, hit(0.6, 2)]))); },
+    snare(steps) { const where = any([[2, 5, 8, 11, 14], [3, 6, 10, 13], [0, 3, 6, 8, 11, 14]]); return bars(steps, () => new Map(where.map((s) => [s, hit(0.42)]))); },
+    hat(steps, o) {
+      const every = o.density === 2 ? 1 : 2;
+      return bars(steps, () => { const m = new Map(); for (let s = 0; s < 16; s += every) m.set(s, hit([0, 6, 12].includes(s) ? 0.6 : s % 2 ? 0.2 : 0.3)); return m; });
+    },
+    bass(steps, o, h) {
+      const cells = empty(steps), half = Math.max(4, h.seg / 2);
+      for (let s = 0; s < steps; s += half) cells[s] = hit(s % h.seg === 0 ? 0.85 : 0.6, Math.min(8, half), { deg: rootAt(h, s) });
+      return cells;
+    },
+    chord(steps, o, h, n) {
+      const shape = any([...S7(n)[3], ...S7(n)[4]]), cells = empty(steps), base = new Map();
+      let prev = null;
+      for (let s = 0; s < steps; s += 2) {
+        const root = rootAt(h, s);
+        if (!base.has(root)) base.set(root, (prev = voicing(shape, root, n, prev)));
+        cells[s] = hit(0.28 + 0.42 * Math.sin((Math.PI * (s % 16)) / 16), 1, { degs: base.get(root) });
+      }
+      return cells;
+    },
+    lead(steps, o, h, n) {
+      const k = any([3, 4, 5, 6]), tones = [0, 2, 4, n, n + 2, n + 4, 1, n + 1], cells = empty(steps);
+      let figure = tones.slice(0, 6).map((x) => [rnd(), x]).sort((a, b) => a[0] - b[0]).slice(0, k).map((x) => x[1]);
+      if (chance(0.6)) figure.sort((a, b) => a - b);
+      const sounding = figure.map((_, i) => i === 0 || chance(0.55)); // it starts with some of its notes missing
+      for (let s = 0; s < steps; s++) if (sounding[s % k]) cells[s] = hit(s % k === 0 ? 0.8 : 0.5, 1, { deg: rootAt(h, s) + figure[s % k] });
+      return cells;
+    },
+  },
+};
+
 // ---------- events ----------
 // The cells below may also carry
 //   then  a second note half a step later (thirty-second notes): { v, deg? }

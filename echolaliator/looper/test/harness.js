@@ -5,7 +5,8 @@
 //   2. the looper cuts it up and starts its loop, with Math.random replaced
 //      by a seeded generator
 //   3. a fixed list of things happens at fixed steps: each event, a second
-//      recording in a gap, changes, a shuffle
+//      recording in a gap, changes, a shuffle, then each style in turn
+//      (with a build and drop in the dubstep one)
 //   4. the audio is rendered by an OfflineAudioContext
 //
 // What comes out is reduced to one line per second: how many sounds were
@@ -16,7 +17,7 @@
 //
 // Open harness.html to run it (add ?update to see the JSON to save), or run
 // tools/looper-harness.mjs.
-const SR = 48000, SECONDS = 100, SEED = 20261223;
+const SR = 48000, SECONDS = 170, SEED = 20261223;
 
 // ---- a seeded Math.random, before anything else loads ----
 let seed = SEED;
@@ -79,7 +80,9 @@ const starts = [], ids = new Map();
 const play = L.io.play;
 L.io.play = (o) => {
   if (!ids.has(o.buffer)) ids.set(o.buffer, ids.size);
-  starts.push([o.when, ids.get(o.buffer), o.offset || 0, o.dur ?? -1, o.gain ?? 1, o.rate ?? 1, o.scoop || 0, o.fall || 0, o.decay ? 1 : 0]);
+  const f = o.filter;
+  starts.push([o.when, ids.get(o.buffer), o.offset || 0, o.dur ?? -1, o.gain ?? 1, o.rate ?? 1, o.scoop || 0, o.fall || 0, o.decay ? 1 : 0,
+    o.att || 0, o.rel || 0, o.loop ? o.loop[0] : -1, o.loop ? o.loop[1] : -1, o.layers ? o.layers.length : 1, f ? f.freq : 0, f && f.lfo ? f.lfo.hz : 0, (o.sends || []).reduce((a, x) => a + x[1], 0)]);
   return play(o);
 };
 
@@ -97,41 +100,73 @@ timing.firstRecordingMs = Math.round(performance.now() - t0);
 if (L.bank.length !== 1) throw new Error('the first recording was not taken');
 const first = L.bank[0];
 
-// ---- the sequence ----
+// ---- the sequence: what happens at which step ----
 const steps = L.steps, loop = (k) => k * steps;
-const to = (step) => { while (L.step < step) L.tick(); };
-const say = [];
-const run = (name, ...args) => { const no = L.events[name](...args); say.push(`${L.step}: ${name}${no ? ' (refused: ' + no + ')' : ''}`); };
+const say = [], todo = [], marks = [];
+const on = (step, fn) => todo.push({ step, fn });
+const run = (name, ...args) => () => { const no = L.events[name](...args); say.push(`${L.step}: ${name}${no ? ' (refused: ' + no + ')' : ''}`); };
 const groove = () => document.querySelector('#events [data-id=groove]').click();
-t0 = performance.now();
-to(loop(2)); run('fill', false);
-to(loop(3) + 5); run('breakdown', true);
-to(loop(5)); groove();
-to(loop(5) + 9); run('dropout', true);
-to(loop(6)); groove(); run('solo', true);
-to(loop(7)); run('wild', true);
-to(loop(8)); run('sample', true);
-to(loop(9)); groove(); run('stoptime', false);
-// a second recording, in the gap it leaves
-while (!L.hearing) L.tick();
-feed(SECOND, L.hearing.t0 + 0.05);
-if (L.bank.length !== 2) throw new Error('the recording in the gap was not taken');
-to(loop(12)); groove(); L.change();
-to(loop(13)); L.change();
-to(loop(14)); run('bridge', true);
-to(loop(15)); groove(); L.shuffle();
-to(loop(16)); groove(); run('fill', true);
-to(loop(17)); groove();
-const endTime = L.nextTime;
-to(loop(17) + 1);
-timing.schedulingMs = Math.round(performance.now() - t0);
-if (endTime > SECONDS - 1) throw new Error('the sequence is longer than the render');
+let gap = false;
+on(loop(2), run('fill', false));
+on(loop(3) + 5, run('breakdown', true));
+on(loop(5), groove);
+on(loop(5) + 9, run('dropout', true));
+on(loop(6), groove); on(loop(6), run('solo', true));
+on(loop(7), run('wild', true));
+on(loop(8), run('sample', true));
+on(loop(9), groove); on(loop(9), run('stoptime', false));
+on(loop(9), () => { gap = true; }); // a second recording, in the gap it leaves (see drive)
+on(loop(12), groove); on(loop(12), () => L.change());
+on(loop(13), () => L.change());
+on(loop(14), run('bridge', true));
+on(loop(15), groove); on(loop(15), () => L.shuffle());
+on(loop(16), groove); on(loop(16), run('fill', true));
+on(loop(17), groove);
+// each style in turn; the tempo changes with it
+let at = loop(17);
+const style = (id, loops) => {
+  on(at, groove);
+  on(at, () => { L.setStyle(L.STYLES.find((x) => x.id === id)); marks.push([id, +L.nextTime.toFixed(3)]); });
+  at += loop(loops);
+};
+style('dubstep', 5); on(at - loop(4), groove); on(at - loop(4), run('drop', true));
+style('dub', 3);
+style('ambient', 3);
+style('minimal', 4); on(at - loop(1), () => L.change()); on(at - loop(1) + 16, () => L.change());
+style('electro', 1);
+const END = at;
+let endTime = 0;
+on(END, groove);
+on(END, () => { endTime = L.nextTime; marks.push(['end', +endTime.toFixed(3)]); });
 
-// ---- render, and boil it down ----
+// ---- render it, scheduling a little ahead of the audio as the page does ----
+todo.forEach((x, i) => { x.i = i; });
+todo.sort((x, y) => x.step - y.step || x.i - y.i);
+let spent = 0;
+function drive(now) {
+  const t = performance.now();
+  while (L.nextTime < now + 0.12 && L.step <= END) {
+    while (todo.length && todo[0].step <= L.step) todo.shift().fn();
+    if (gap && L.hearing) { gap = false; feed(SECOND, L.hearing.t0 + 0.05); if (L.bank.length !== 2) throw new Error('the recording in the gap was not taken'); }
+    L.tick();
+  }
+  spent += performance.now() - t;
+}
+const STEP = 0.1;
+const wall = [];
+const hold = (time) => ctx.suspend(time).then(() => { wall.push([time, performance.now() - spent]); drive(time); if (time + STEP < SECONDS) hold(Math.round((time + STEP) * 10) / 10); ctx.resume(); });
+drive(0);
+hold(STEP);
 t0 = performance.now();
 const audio = await ctx.startRendering();
 timing.renderMs = Math.round(performance.now() - t0);
-const a = audio.getChannelData(0), b = audio.getChannelData(1), secs = Math.ceil(endTime);
+timing.schedulingMs = Math.round(spent);
+// how hard the audio is to render in each style: milliseconds of work for each second of sound
+const cost = (from, to) => { const w = wall.filter((x) => x[0] >= from && x[0] <= to); return w.length > 1 ? +((w[w.length - 1][1] - w[0][1]) / (w[w.length - 1][0] - w[0][0])).toFixed(1) : 0; };
+timing.renderMsPerSecond = Object.fromEntries([['electro', 0], ...marks].slice(0, -1).map((mk, i, all) => [mk[0] + (i === all.length - 1 ? ' again' : ''), cost(mk[1], (marks[i] || marks[marks.length - 1])[1])]));
+if (!endTime) throw new Error('the sequence is longer than the render');
+const secs = Math.ceil(endTime);
+const a = audio.getChannelData(0), b = audio.getChannelData(1);
 const hash = (h, v) => { const s = (Math.round(v * 1e5) / 1e5).toFixed(5); for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h; };
 const rows = [];
 for (let s = 0; s < secs; s++) {
@@ -148,7 +183,7 @@ const result = {
   seed: SEED, sampleRate: SR, bpm: L.S.bpm, steps, seconds: secs,
   first: { duration: +first.duration.toFixed(4), cuts: first.cuts.map((c) => [+c.t.toFixed(4), c.pitch == null ? null : +c.pitch.toFixed(2)]) },
   second: { duration: +L.bank[1].duration.toFixed(4), cuts: L.bank[1].cuts.length },
-  sounds: starts.length, mostAtOnce: most, rows,
+  sounds: starts.length, mostAtOnce: most, marks, rows,
 };
 
 // ---- compare ----
@@ -158,6 +193,7 @@ try { expected = await (await fetch('expected.json', { cache: 'reload' })).json(
 if (!expected) problems.push('there is no expected.json to compare with');
 else {
   for (const k of ['seed', 'sampleRate', 'bpm', 'steps', 'seconds', 'sounds', 'mostAtOnce']) if (expected[k] !== result[k]) problems.push(`${k}: expected ${expected[k]}, got ${result[k]}`);
+  if (JSON.stringify(expected.marks) !== JSON.stringify(result.marks)) problems.push('the styles started at different times');
   if (JSON.stringify(expected.first) !== JSON.stringify(result.first)) problems.push('the first recording was cut up differently');
   if (JSON.stringify(expected.second) !== JSON.stringify(result.second)) problems.push('the second recording was cut up differently');
   for (let s = 0; s < Math.max(rows.length, expected.rows.length); s++) {

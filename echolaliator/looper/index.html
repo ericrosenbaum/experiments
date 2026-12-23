@@ -32,7 +32,7 @@
   </div>
 
   <div class="foot">
-    <span class="spacer"></span>
+    <button id="style" class="pad style" aria-label="Musical style. Tap for the next one." title="The musical style: tap for the next one"><i class="led"></i><span id="styleName">Electro</span><b aria-hidden="true">›</b></button>
     <button id="openSettings" class="icon" aria-label="Settings">
       <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/><circle class="knob" cx="9" cy="7" r="2.2"/><circle class="knob" cx="15" cy="12" r="2.2"/><circle class="knob" cx="8" cy="17" r="2.2"/></svg>
     </button>
@@ -108,7 +108,7 @@
 // The page, its scripts and its styles are published together but cached one by one, so after an
 // update a browser can hold a new page with an old script, and nothing works. Fetch every file
 // afresh before starting, then load the styles again.
-const files = ['looper.js', 'pattern.js', 'looper.css', '../shared/base.css', '../shared/audio-io.js', '../shared/segmenter.js', '../shared/phrase.js', '../shared/tap-worklet.js', '../analysis.js'];
+const files = ['looper.js', 'pattern.js', 'fx.js', 'looper.css', '../shared/base.css', '../shared/audio-io.js', '../shared/segmenter.js', '../shared/phrase.js', '../shared/tap-worklet.js', '../analysis.js'];
 await Promise.all(files.map((f) => fetch(f, { cache: 'reload' }).catch(() => {})));
 for (const link of document.querySelectorAll('link[rel=stylesheet][href$=".css"]')) link.href = link.getAttribute('href');
 import('./looper.js');

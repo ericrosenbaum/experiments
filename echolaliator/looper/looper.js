@@ -9,6 +9,7 @@ import { Segmenter, rmsDb } from '../shared/segmenter.js';
 import { makePhrase, pitchColor, resetIds, claim } from '../shared/phrase.js';
 import { noteName, NOTE_NAMES } from '../analysis.js';
 import * as G from './pattern.js';
+import { createFx } from './fx.js';
 
 const $ = (id) => document.getElementById(id);
 // An old copy of the page with this newer script (see the note in index.html): load the page again, once.
@@ -29,6 +30,7 @@ const CHOICES = [
   { key: 'swing', label: 'Swing', opts: ['Off', 'Light', 'Heavy'] },
   { key: 'evolve', label: 'Changes by itself', opts: ['Never', 'Slowly', 'Often', 'Constantly'] },
   { key: 'events', label: 'Events by itself', opts: ['Never', 'Sometimes', 'Often'] },
+  { key: 'styles', label: 'Style changes by itself', opts: ['Never', 'Sometimes', 'Often'] },
   { key: 'fills', label: 'Big fill', opts: ['When I ask', 'Every 4 loops', 'Every 2 loops'] },
   { key: 'gaps', label: 'Gap for you', opts: ['When I ask', 'Every 8 loops', 'Every 4 loops', 'Every 2 loops'] },
   { key: 'scale', label: 'Scale', opts: Object.keys(G.SCALES) },
@@ -41,7 +43,7 @@ const SWITCHES = [
   { key: 'bends', label: 'Pitch bends' },
   { key: 'borrow', label: 'Borrow tunes I sing' },
 ];
-const DEFAULTS = { bpm: 100, density: 2, dynamics: 2, swing: 0, evolve: 2, events: 1, fills: 2, gaps: 3, scale: 0, bars: 1, bass: true, chord: true, lead: true, bends: true, borrow: true };
+const DEFAULTS = { bpm: 100, density: 2, dynamics: 2, swing: 0, evolve: 2, events: 1, styles: 1, fills: 2, gaps: 3, scale: 0, bars: 1, bass: true, chord: true, lead: true, bends: true, borrow: true };
 // A chord is one sound layered at several pitches, so that sound has to have
 // a held note in it: a fifth of a second or more, mostly pitched, not
 // wandering far. Whatever comes just before and after the held part is
@@ -55,6 +57,33 @@ const EVOLVE_BARS = [0, 8, 2, 1]; // bars between changes
 const EVENT_REST = [0, 4, 2]; // bars with no event after one ends
 const EVENT_ODDS = [0, 0.35, 0.7]; // after that, the chance of one starting on each bar
 const FILL_LOOPS = [0, 4, 2];
+const STYLE_BARS = [0, 40, 16]; // bars in a style before it may move on by itself
+
+// ---------- styles ----------
+// A style is a tempo, a set of pattern writers (STYLE_GEN in pattern.js; Electro uses the plain
+// ones), and how each part is treated:
+//   echo, verb   how much of it goes to the echo and the hall
+//   sus          a note longer than its piece of recording goes round the held part of it
+//   att, rel     it fades in and out this slowly
+//   lp           it is played through a low-pass filter at this frequency
+//   thick        it is doubled or tripled, detuned and an octave down
+//   drive        it goes through the distortion
+// `echo` sets the delay: its time in steps, how much comes round again, how loud, how far its time wanders.
+// `w` weights the events it chooses by itself (0: never).
+const STYLES = [
+  { id: 'electro', label: 'Electro', bpm: 100, echo: { steps: 3, feedback: 0.3, level: 0.5 }, fx: {} },
+  { id: 'dubstep', label: 'Dubstep', bpm: 140, echo: { steps: 3, feedback: 0.35, level: 0.5 }, w: { drop: 6, solo: 0.5 },
+    fx: { bass: { sus: true, thick: 3, drive: true, gain: 0.8 }, lead: { echo: 0.25 }, chord: { echo: 0.3 }, snare: { echo: 0.12 } } },
+  { id: 'dub', label: 'Dub', bpm: 76, swing: 0.33, echo: { steps: 3, feedback: 0.62, level: 0.9, wobble: 0.006, late: 0.985 }, w: { dropout: 2, sample: 2, drop: 0, wild: 0.3 },
+    fx: { bass: { lp: 420, thick: 2, gain: 1.15 }, lead: { echo: 0.8 }, chord: { echo: 0.2 }, snare: { echo: 0.3 } } },
+  { id: 'ambient', label: 'Ambient', bpm: 72, echo: { steps: 6, feedback: 0.5, level: 0.6 }, fills: false, w: { drop: 0, wild: 0, fill: 0 },
+    fx: { bass: { sus: true, att: 0.3, rel: 0.6, lp: 500 }, chord: { sus: true, att: 0.45, rel: 1.2, verb: 0.6 }, lead: { sus: true, att: 0.06, rel: 0.5, verb: 0.5, echo: 0.35 }, hat: { verb: 0.4, gain: 0.7 }, snare: { verb: 0.5 }, kick: { verb: 0.2 } } },
+  { id: 'minimal', label: 'Minimal', bpm: 132, echo: { steps: 3, feedback: 0.3, level: 0.4 }, fills: false, w: { wild: 0, drop: 0.5 },
+    fx: { lead: { echo: 0.3 }, chord: { echo: 0.12 } } },
+];
+let STYLE = STYLES[0], nextStyle = null, styleLoops = 0, homeBpm = DEFAULTS.bpm;
+let fx = null;
+const FX = () => fx || (fx = createFx(io.ctx, io.master));
 const GAP_LOOPS = [0, 8, 4, 2];
 
 // ---------- state ----------
@@ -168,7 +197,9 @@ const renderKey = () => { $('key').textContent = keyPc == null ? 'Key: waiting f
 // ---------- writing patterns ----------
 function write(t, how) {
   const n = scale().length;
-  if (t.id === 'kick') t.cells = G.genKick(steps, feel());
+  const own = G.STYLE_GEN[STYLE.id];
+  if (own && !(how && how.tune)) { t.cells = own[t.id](steps, feel(), harmony, n, S.bends); if (t.id === 'lead') t.tuneOf = null; }
+  else if (t.id === 'kick') t.cells = G.genKick(steps, feel());
   else if (t.id === 'snare') t.cells = G.genSnare(steps, feel());
   else if (t.id === 'hat') t.cells = G.genHat(steps, feel());
   else if (t.id === 'bass') t.cells = G.genBass(steps, feel(), harmony, n);
@@ -270,9 +301,25 @@ const CHANGES = [
   { w: 2, name: 'voicing', ok: () => S.chord && T.chord.sounds.length > 0, run() { write(T.chord); return 'The chords are voiced a new way, in a new rhythm.'; } },
   { w: 1, name: 'bass', ok: () => S.bass, run() { write(T.bass); return 'New bass line.'; } },
 ];
+// In the minimal style what changes is the figure: it gains or loses a note, or slips a step against everything else.
+const slip = (t) => { t.cells = [t.cells[steps - 1], ...t.cells.slice(0, steps - 1)]; t.flash = performance.now(); };
+const MINIMAL = [
+  { w: 4, name: 'add', ok: () => live(T.lead) && T.lead.cells.filter(Boolean).length < steps * 0.8, run() {
+    const c = T.lead.cells, gaps = c.map((x, i) => i).filter((i) => !c[i] && (c[(i + 1) % steps] || c[(i + steps - 1) % steps]));
+    if (!gaps.length) return null;
+    const i = any(gaps), by = c[(i + steps - 1) % steps] || c[(i + 1) % steps];
+    c[i] = { v: 0.5, len: 1, deg: by.deg + any([-2, -1, 1, 2]) };
+    T.lead.flash = performance.now();
+    return 'The melody gained a note.';
+  } },
+  { w: 1, name: 'lose', ok: () => T.lead.cells.filter(Boolean).length > steps * 0.5, run() { const c = T.lead.cells, at = c.map((x, i) => i).filter((i) => c[i] && i % 4); if (!at.length) return null; c[any(at)] = null; return 'The melody lost a note.'; } },
+  { w: 3, name: 'slip', ok: () => live(T.lead), run() { slip(T.lead); return 'The melody slipped a step later against the rest.'; } },
+  { w: 2, name: 'slip drum', run() { const t = any([T.snare, T.kick]); slip(t); return `T${the(t, false).slice(1)} slipped a step later.`; } },
+  { w: 1, name: 'voicing', ok: () => live(T.chord), run() { write(T.chord); return 'The chords are voiced a new way.'; } },
+];
 function change() {
   if (!bank.length) return;
-  const open = CHANGES.filter((c) => !c.ok || c.ok());
+  const open = (STYLE.id === 'minimal' ? MINIMAL : CHANGES).filter((c) => !c.ok || c.ok());
   let r = Math.random() * open.reduce((a, c) => a + c.w, 0);
   const c = open.find((x) => (r -= x.w) < 0);
   const msg = c.run();
@@ -324,12 +371,13 @@ function cancel() {
 }
 
 // Down to one or two parts for a couple of loops, then one part back per loop.
-function breakdown(asked) {
+function breakdown(asked, only = null) {
   const act = TRACKS.filter(live);
   if (act.length < (asked ? 2 : 3)) return 'A breakdown needs more parts playing.';
   const bases = [['kick'], ['kick'], ['kick'], ['kick', 'snare'], ['kick', 'snare'], ['kick', 'hat'], ['kick', 'bass'], ['bass'], ['hat', 'bass'], ['snare', 'hat'], ['chord'], ['hat', 'lead']]
     .map((ids) => ids.map((id) => T[id])).filter((b) => b.every(live) && b.length < act.length);
-  const base = bases.length ? any(bases) : [any(act)];
+  const kept = only && only.filter(live);
+  const base = kept && kept.length && kept.length < act.length ? kept : bases.length ? any(bases) : [any(act)];
   const rest = act.filter((t) => !base.includes(t)).map((t, i) => [i + Math.random() * 2.5, t]).sort((a, b) => a[0] - b[0]).map((x) => x[1]); // roughly drums first
   const hold = steps === 16 ? any([2, 2, 4]) : 2, B = startAt(asked), L = nextLoop();
   begin({ name: 'breakdown', join: true });
@@ -559,6 +607,43 @@ function stopTime(asked) {
   if (asked || !GAP_LOOPS[S.gaps]) say(`Stop-time: ${what}${loops > 1 ? ', twice' : ''}.`);
 }
 
+// Build and drop. The build: everything stops but a snare roll that doubles
+// up and climbs, a melody rising under it, and the bottom of the sound being
+// taken away; then two steps of nothing. The drop: everyone back at once, the
+// bass tripled, distorted, wobbling and starting with a dive. It ends in a breakdown.
+const WUBS = [2, 1, 4, 4 / 3, 2, 8];
+function drop(asked) {
+  const act = TRACKS.filter(live);
+  if (act.length < 2) return 'A drop needs more parts playing.';
+  const B = startAt(asked), n = scale().length, loops = steps === 16 ? 4 : 2;
+  let D = nextLoop();
+  while (D - B < (asked ? 16 : 32)) D += steps;
+  const len = D - B, E = D + loops * steps;
+  begin({ name: 'drop', undo: () => { if (fx) fx.settle(); } });
+  for (let i = 0; i < len - 2; i++) {
+    const f = i / len, every = f < 0.5 ? 4 : f < 0.75 ? 2 : 1;
+    if (i % every === 0 && live(T.snare)) T.snare.once.set(B + i, { v: 0.35 + 0.65 * f, len: 1, up: Math.round(f * 7), ev: true, ...(f > 0.85 ? { then: { v: 0.9 } } : {}) });
+    if (i % 4 === 0 && f < 0.75 && live(T.kick)) T.kick.once.set(B + i, { v: 0.9, len: 2, ev: true });
+    if (i % 2 === 0 && live(T.lead)) T.lead.once.set(B + i, { v: 0.4 + 0.5 * f, len: 2, deg: Math.floor(f * (n + 3)), scoop: -2, ev: true });
+  }
+  at(B, (e) => {
+    e.off = ALL();
+    e.cutAt = D - 2;
+    FX().rise(nextTime, nextTime + len * stepDur());
+    say('Building up to a drop.');
+  });
+  at(D, (e) => {
+    e.off = new Set();
+    e.cutAt = 0;
+    e.wub = true;
+    const root = G.rootAt(harmony, 0);
+    if (live(T.kick)) T.kick.once.set(D, { v: 1, len: 2, ev: true });
+    if (live(T.bass)) T.bass.once.set(D, { v: 1, len: 8, deg: root, wub: 1, fall: -24, ev: true });
+    say(`The drop: everyone, and the bass wobbling, for ${loops} loops.`);
+  });
+  at(E, () => { say('Out of the drop.'); breakdown(false); });
+}
+
 const lively = (n) => () => TRACKS.filter(live).length >= n;
 const EVENTS = [
   { id: 'breakdown', label: 'Breakdown', w: 3, run: breakdown, ok: lively(3), what: 'Down to one or two parts for a couple of loops, then one part back per loop' },
@@ -568,6 +653,7 @@ const EVENTS = [
   { id: 'solo', label: 'Solo break', w: 2, run: (asked) => solo(asked), ok: () => live(T.lead), what: 'The melody improvises for a few loops over a pared-down band' },
   { id: 'wild', label: 'Crazy solo', w: 1, run: (asked) => solo(asked, true), ok: () => live(T.lead), what: 'The melody tears about in fast runs for a few loops' },
   { id: 'sample', label: 'Sample', w: 2, run: sample, ok: () => bank.some((p) => p.duration >= 0.4), what: 'One recording is played as it was, or scratched, while the band stops or thins out' },
+  { id: 'drop', label: 'Build + drop', w: 1, wide: true, run: drop, ok: lively(3), what: 'A build-up, then everything at once with a wobbling bass, ending in a breakdown' },
 ];
 // As each loop starts: begin the event that was up next, maybe choose the
 // one to come after this loop (its lamp blinks meanwhile), and the regular
@@ -580,14 +666,18 @@ function onLoop() {
   if (ev) return;
   remember();
   idle++;
+  styleLoops++;
+  if (nextStyle) { const st = nextStyle; nextStyle = null; planned = null; setStyle(st); } // the style that was up next
+  else if (STYLE_BARS[S.styles] && !planned && styleLoops * bars >= STYLE_BARS[S.styles] && chance(0.25 * bars)) nextStyle = any(STYLES.filter((x) => x !== STYLE));
   if (planned) { const e = planned; planned = null; e.run(false); if (ev) return; }
-  if (S.events && idle * bars > EVENT_REST[S.events] && chance(Math.min(0.9, EVENT_ODDS[S.events] * bars))) {
-    const open = EVENTS.filter((e) => e.w && e.id !== lastEvent && e.ok());
-    let r = Math.random() * open.reduce((a, e) => a + e.w, 0);
-    planned = open.find((e) => (r -= e.w) < 0) || null;
+  if (S.events && !nextStyle && idle * bars > EVENT_REST[S.events] && chance(Math.min(0.9, EVENT_ODDS[S.events] * bars))) {
+    const weight = (e) => e.w * ((STYLE.w && STYLE.w[e.id]) ?? 1);
+    const open = EVENTS.filter((e) => weight(e) && e.id !== lastEvent && e.ok());
+    let r = Math.random() * open.reduce((a, e) => a + weight(e), 0);
+    planned = open.find((e) => (r -= weight(e)) < 0) || null;
   }
   if (GAP_LOOPS[S.gaps] && loopCount % GAP_LOOPS[S.gaps] === 0) { stopTime(false); return; }
-  if (FILL_LOOPS[S.fills] && loopCount % FILL_LOOPS[S.fills] === FILL_LOOPS[S.fills] - 1) bigFill(false); // not the loops the gaps fall on
+  if (FILL_LOOPS[S.fills] && STYLE.fills !== false && loopCount % FILL_LOOPS[S.fills] === FILL_LOOPS[S.fills] - 1) bigFill(false); // not the loops the gaps fall on
 }
 
 // ---------- the scheduler ----------
@@ -595,14 +685,15 @@ function play() {
   if (!bank.length) return;
   io.ensure();
   playing = true;
-  nextStep = 0; barCount = 0; loopCount = 0; idle = 0; lastChange = 0; played.length = 0;
+  nextStep = 0; barCount = 0; loopCount = 0; idle = 0; lastChange = 0; styleLoops = 0; played.length = 0;
+  applyFx();
   nextTime = io.ctx.currentTime + 0.08;
   if (!HARNESS) { timer = setInterval(() => pump(), 25); pump(); }
   renderTransport();
 }
 function stop() {
   cancel();
-  planned = null;
+  planned = null; nextStyle = null;
   hearing = null;
   playing = false;
   for (const fn of queue.splice(0)) fn();
@@ -622,7 +713,7 @@ function tick() {
   runActs();
   if (s === 0) { onLoop(); runActs(); }
   if (s % 16 === 0) onBar();
-  const when = nextTime + (s % 2 ? SWING[S.swing] * stepDur() : 0);
+  const when = nextTime + (s % 2 ? (STYLE.swing ?? SWING[S.swing]) * stepDur() : 0);
   for (const t of TRACKS) {
     const cell = t.once.get(nextStep) || (ev && ev.thin && ev.thin[t.id] ? ev.thin[t.id][s] : ev && ev.off.has(t.id) ? null : t.cells[s]);
     t.once.delete(nextStep);
@@ -636,6 +727,16 @@ function tick() {
 }
 function onBar() { barCount++; }
 
+const NONE = {};
+// The stretch of a piece of recording to go round and round for a note that outlasts it: its held note
+// if it has one, and a whole number of its waves long, so that the join does not buzz.
+function sustain(c) {
+  const h = c.held, a = h ? h.t + 0.03 : c.t + 0.03;
+  let len = Math.min(0.4, h ? Math.max(0.06, h.dur - 0.06) : Math.max(0.04, c.dur * 0.6));
+  if (c.pitch != null) { const wave = 1 / (440 * 2 ** ((c.pitch - 69) / 12)); len = Math.max(wave, Math.round(len / wave) * wave); }
+  const end = Math.min(c.phrase.duration - 0.005, a + len);
+  return [Math.max(0, end - len), end];
+}
 // The key note, in the octave nearest to a given pitch.
 const keyMidi = (near) => (keyPc == null ? near : near + ((((keyPc - near) % 12) + 18) % 12) - 6);
 function sound(t, cell, when, n) {
@@ -646,10 +747,21 @@ function sound(t, cell, when, n) {
     return;
   }
   const room = ev && ev.cutAt > n ? (ev.cutAt - n) * sd : Infinity; // nothing rings on into a silence that is coming
+  // how the style treats this part (see STYLES), and where the sound goes
+  const F = STYLE.fx[t.id] || NONE, X = FX(), level = F.gain || 1;
+  const wub = t.id === 'bass' ? cell.wub || (ev && ev.wub ? WUBS[n % WUBS.length] : 0) : 0;
+  const echo = cell.echo ?? F.echo, verb = cell.verb ?? F.verb, thick = wub ? 3 : F.thick;
+  const route = { to: F.drive || wub ? X.drive : X.dry, sends: echo || verb ? [...(echo ? [[X.echo, echo]] : []), ...(verb ? [[X.verb, verb]] : [])] : null };
+  if (F.att) route.att = F.att;
+  if (F.rel) route.rel = Math.min(F.rel, room);
+  if (wub) route.filter = { freq: 110, q: 7, lfo: { hz: 1 / (wub * sd), octaves: 4.5 } };
+  else if (F.lp) route.filter = { freq: F.lp, q: 0.7 };
+  if (thick) route.layers = thick === 3 ? [{ gain: 0.6 }, { cents: -1193, gain: 0.6 }, { cents: 11, gain: 0.4 }] : [{ gain: 0.7 }, { cents: -1200, gain: 0.6 }];
+  const held = F.sus || wub;
   if (t.drum) {
-    const c = cell.cut || (cell.v < 0.5 && t.sounds.length > 1 ? t.sounds[1 + ((n % steps) % (t.sounds.length - 1))] : t.sounds[0]), rate = 2 ** (t.shift / 12); // quiet hits use the other pieces
+    const c = cell.cut || (cell.v < 0.5 && t.sounds.length > 1 ? t.sounds[1 + ((n % steps) % (t.sounds.length - 1))] : t.sounds[0]), rate = 2 ** ((t.shift + (cell.up || 0)) / 12); // quiet hits use the other pieces
     const max = t.id === 'hat' ? 0.16 : t.id === 'kick' ? 0.45 : 0.4; // long enough to take in what follows the attack
-    io.play({ buffer: c.phrase.buffer, when, offset: c.t, dur: Math.min((c.phrase.duration - c.t) / rate, max, room), gain: (c.punch || c.gain) * cell.v ** 1.6 * (t.id === 'hat' ? 0.5 : 1), rate, decay: true });
+    io.play({ ...route, buffer: c.phrase.buffer, when, offset: c.t, dur: Math.min((c.phrase.duration - c.t) / rate, max, room), gain: (c.punch || c.gain) * cell.v ** 1.6 * (t.id === 'hat' ? 0.5 : 1) * level, rate, decay: true });
     return;
   }
   if (t.id === 'chord') {
@@ -665,9 +777,10 @@ function sound(t, cell, when, n) {
       while (own - target > 12) target += 12;
       const rate = 2 ** ((target - own) / 12);
       io.play({
-        buffer: c.phrase.buffer, when: when + i * (cell.roll || 0), offset: from, rate,
-        dur: Math.min((end - from) / rate, Math.max(cell.len * sd * 1.8, 0.5), room),
-        gain: (c.gain * cell.v ** 1.6 * 0.55 * (i === 0 || i === k - 1 ? 1 : 0.8)) / Math.sqrt(k),
+        ...route, buffer: c.phrase.buffer, when: when + i * (cell.roll || 0), offset: from, rate,
+        dur: held ? Math.min(Math.max(cell.len * sd, 0.5), room) : Math.min((end - from) / rate, Math.max(cell.len * sd * 1.8, 0.5), room),
+        loop: held ? sustain(c) : null,
+        gain: (c.gain * cell.v ** 1.6 * 0.55 * (i === 0 || i === k - 1 ? 1 : 0.8) * level) / Math.sqrt(k),
       });
     });
     return;
@@ -703,10 +816,12 @@ function sound(t, cell, when, n) {
     // More of the recording than the note strictly needs. A chord starts at the sound's own attack
     // and rings on after its held note; bass and melody notes run on into whatever came next.
     const from = c.t, end = c.phrase.duration, want = cell.len * sd * (cell.len >= 2 ? 1.7 : 1.25);
+    const long = held && want > (end - from) / rate; // longer than the recording goes on: go round its held part
     io.play({
-      buffer: c.phrase.buffer, when, offset: from, rate,
-      dur: Math.min((end - from) / rate, want, room),
-      gain: c.gain * cell.v ** 1.6 * (t.id === 'bass' ? 0.9 : 0.75),
+      ...route, buffer: c.phrase.buffer, when, offset: from, rate,
+      dur: long ? Math.min(cell.len * sd, room) : Math.min((end - from) / rate, want, room),
+      loop: long ? sustain(c) : null,
+      gain: c.gain * cell.v ** 1.6 * (t.id === 'bass' ? 0.9 : 0.75) * level,
       scoop: S.bends ? cell.scoop : 0, fall: S.bends ? cell.fall : 0,
     });
   });
@@ -723,8 +838,30 @@ function shot(sh, when) {
   const level = Math.min(3, 0.45 / Math.max(0.05, p.peak || 0.3));
   io.play({ buffer, when: when + (sh.delay || 0) * sd, offset, dur, rate, gain: level * (sh.v || 1), scoop: sh.scoop || 0, fall: sh.fall || 0 });
 }
+// The echo keeps time with the loop (in Dub, not quite).
+function applyFx() {
+  if (!io.ctx) return;
+  const e = STYLE.echo;
+  FX().setEcho({ time: e.steps * stepDur() * (e.late || 1), feedback: e.feedback, level: e.level, wobble: e.wobble || 0 }, HARNESS ? nextTime : io.ctx.currentTime);
+}
+// Change style: its tempo, its patterns for every part, its effects. Electro keeps whatever tempo it was left at.
+function setStyle(st) {
+  if (st === STYLE) return;
+  if (STYLE.id === 'electro') homeBpm = S.bpm;
+  cancel();
+  planned = null; nextStyle = null; styleLoops = 0;
+  STYLE = st;
+  setTempo(st.id === 'electro' ? homeBpm : st.bpm);
+  history.length = 0; // the bridge does not go back to another style
+  if (bank.length) for (const t of TRACKS) { write(t); t.once.clear(); }
+  say(`Style: ${st.label}.`);
+  renderStyle();
+  if (st.id === 'minimal' && playing) breakdown(true, [T.hat, T.lead]); // it starts with two parts and the rest come in one by one
+}
+const renderStyle = () => { $('styleName').textContent = STYLE.label; };
 function setTempo(bpm) {
   S.bpm = Math.max(50, Math.min(180, Math.round(bpm)));
+  applyFx();
  
   $('tempo').value = S.bpm;
   $('tempoOut').textContent = S.bpm;
@@ -1114,6 +1251,7 @@ function renderPanel(open) {
   const next = !playing ? '' : waiting && ev.name === 'fill' ? (blink(pos, ev.cutAt) ? 'fill' : '') : planned && blink(pos, nextLoop()) ? planned.id : '';
   show('now', now, (v) => { for (const b of $('events').children) { b.classList.toggle('on', b.dataset.id === v); b.setAttribute('aria-pressed', b.dataset.id === v); } });
   show('next', next === now ? '' : next, (v) => { for (const b of $('events').children) b.classList.toggle('next', b.dataset.id === v); });
+  cls($('style'), 'next', playing && !!nextStyle && blink(pos, nextLoop()));
 }
 // Change everything but the sounds and the settings: new chords, a new sound
 // and a new pattern for every part, and whatever it happens to be doing.
@@ -1137,6 +1275,7 @@ function reset() {
   clearTimeout(firstTimer);
   first = null;
   Object.assign(S, DEFAULTS);
+  STYLE = STYLES[0]; homeBpm = DEFAULTS.bpm; nextStyle = null; renderStyle();
   tempoTouched = false; selected = null; floorDb = -60; lastEvent = '';
   for (const t of TRACKS) t.mute = false;
   resize();
@@ -1154,6 +1293,7 @@ function buildUI() {
     if (listening) $('start').hidden = true;
     else $('startMsg').textContent = lastSaid + ' Tap to try again.';
   };
+  $('style').onclick = () => setStyle(STYLES[(STYLES.indexOf(STYLE) + 1) % STYLES.length]);
   $('shuffle').onclick = shuffle;
   $('reset').onclick = reset;
   $('openSettings').onclick = () => settings(true);
@@ -1168,7 +1308,7 @@ function buildUI() {
   $('newBeat').onclick = () => later(newBeat);
   $('change').onclick = () => later(change);
   $('events').replaceChildren(...[{ id: 'groove', label: 'Groove', what: 'The plain loop, with nothing special going on', run() { cancel(); say('Back to the groove.'); } }, ...EVENTS].map((e) => {
-    const b = el('button', 'pad');
+    const b = el('button', 'pad' + (e.wide ? ' wide' : ''));
     b.append(el('i', 'led'), el('span', '', e.label));
     b.dataset.id = e.id;
     b.title = e.what;
@@ -1177,7 +1317,7 @@ function buildUI() {
   }));
   $('pickedPlay').onclick = () => { if (selected && stopped !== selected) audition(selected); renderBank(); };
   $('pickedDelete').onclick = () => { if (selected) { say(`Sound ${selected.id} thrown away.`); remove(selected); } };
-  renderControls(); renderTransport(); renderBank(); renderKey();
+  renderControls(); renderStyle(); renderTransport(); renderBank(); renderKey();
 }
 // Thirty times a second is plenty for lamps and level bars; with nothing playing and nothing being recorded there is nothing to draw.
 let frames = 0;
@@ -1199,4 +1339,4 @@ function frame() {
 }
 buildUI();
 frame();
-window.looper = { bank, S, TRACKS, T, get io() { return io; }, get floor() { return floorDb; }, change, history, add: take, hear: onPhrase, feed: onChunk, listen, tick, shuffle, reset, get nextTime() { return nextTime; }, get hearing() { return hearing; }, events: { ...Object.fromEntries(EVENTS.map((e) => [e.id, e.run])), stoptime: stopTime }, get planned() { return planned && planned.id; }, get pos() { return heardStep(); }, get ev() { return ev; }, get step() { return nextStep; }, get steps() { return steps; }, get harmony() { return harmony; } }; // for poking at from the console
+window.looper = { bank, S, TRACKS, T, get io() { return io; }, get floor() { return floorDb; }, change, history, add: take, hear: onPhrase, STYLES, setStyle, get style() { return STYLE.id; }, get nextStyle() { return nextStyle && nextStyle.id; }, feed: onChunk, listen, tick, shuffle, reset, get nextTime() { return nextTime; }, get hearing() { return hearing; }, events: { ...Object.fromEntries(EVENTS.map((e) => [e.id, e.run])), stoptime: stopTime }, get planned() { return planned && planned.id; }, get pos() { return heardStep(); }, get ev() { return ev; }, get step() { return nextStep; }, get steps() { return steps; }, get harmony() { return harmony; } }; // for poking at from the console

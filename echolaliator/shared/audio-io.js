@@ -106,32 +106,66 @@ export function createAudioIO({ headphones = false, onChunk, ctx: given = null }
   //   scoop  start this many semitones away and slide to the note
   //   fall   slide this many semitones away over the end of the note
   //   decay  true for a percussive shape (fades all the way through)
-  io.play = ({ buffer, when, offset = 0, dur, gain = 1, rate = 1, scoop = 0, fall = 0, decay = false }) => {
+  //   att, rel   fade-in and fade-out times in seconds
+  //   loop   [start, end] in the buffer, in seconds: go round that stretch for as long as the note lasts
+  //   layers [{ cents, gain }]: the same sound several times over, detuned (default: once)
+  //   filter { type, freq, q, lfo: { hz, octaves } }: a filter on this sound, its cutoff swept by an oscillator
+  //   to     where it goes (default: the master); sends: [[node, gain]] for more places
+  io.play = ({ buffer, when, offset = 0, dur, gain = 1, rate = 1, scoop = 0, fall = 0, decay = false, att = 0.003, rel = 0, loop = null, layers = null, filter = null, to = null, sends = null }) => {
     const ctx = io.ctx;
     offset = Math.max(0, Math.min(offset, buffer.duration - 0.01));
-    dur = Math.max(0.02, Math.min(dur ?? Infinity, (buffer.duration - offset) / rate));
-    const src = ctx.createBufferSource(), g = ctx.createGain();
-    src.buffer = buffer;
-    const r = src.playbackRate;
-    if (scoop) {
-      r.setValueAtTime(rate * 2 ** (scoop / 12), when);
-      r.exponentialRampToValueAtTime(rate, when + Math.min(0.09, dur * 0.5));
-    } else r.setValueAtTime(rate, when);
-    if (fall) {
-      r.setValueAtTime(rate, when + dur * 0.5);
-      r.exponentialRampToValueAtTime(rate * 2 ** (fall / 12), when + dur);
-    }
+    const there = (buffer.duration - offset) / rate;
+    dur = Math.max(0.02, loop ? dur ?? there : Math.min(dur ?? Infinity, there));
+    const g = ctx.createGain(), end = when + dur, a = Math.min(att, dur * 0.5), made = [g];
     g.gain.setValueAtTime(0, when);
-    g.gain.linearRampToValueAtTime(gain, when + 0.003);
-    if (decay) g.gain.exponentialRampToValueAtTime(gain * 0.02, when + dur);
-    else g.gain.setValueAtTime(gain, when + Math.max(0.004, dur - 0.012));
-    g.gain.linearRampToValueAtTime(0, when + dur + (decay ? 0.006 : 0));
-    src.connect(g).connect(io.master);
-    src.start(when, offset);
-    src.stop(when + dur + 0.03);
-    sounding.add(src);
-    src.onended = () => { sounding.delete(src); g.disconnect(); };
-    return src;
+    g.gain.linearRampToValueAtTime(gain, when + a);
+    if (decay) g.gain.exponentialRampToValueAtTime(gain * 0.02, end);
+    else g.gain.setValueAtTime(gain, when + Math.max(a + 0.001, dur - 0.012));
+    g.gain.linearRampToValueAtTime(0, end + (decay ? 0.006 : rel));
+    const off = end + (decay ? 0.006 : rel) + 0.03;
+    let head = g, lfo = null;
+    if (filter) {
+      const f = head = ctx.createBiquadFilter();
+      f.type = filter.type || 'lowpass';
+      f.Q.value = filter.q ?? 1;
+      f.frequency.value = filter.freq * (filter.lfo ? 2 ** (filter.lfo.octaves / 2) : 1); // the oscillator swings it this far either side
+      if (filter.lfo) {
+        lfo = ctx.createOscillator();
+        const depth = ctx.createGain();
+        lfo.frequency.value = filter.lfo.hz;
+        depth.gain.value = filter.lfo.octaves * 600; // cents
+        lfo.connect(depth).connect(f.detune);
+        lfo.start(when);
+        lfo.stop(off);
+        made.push(depth);
+      }
+      f.connect(g);
+      made.push(f);
+    }
+    g.connect(to || io.master);
+    if (sends) for (const [node, amount] of sends) { const s = ctx.createGain(); s.gain.value = amount; g.connect(s).connect(node); made.push(s); }
+    let first = null;
+    for (const layer of layers || [null]) {
+      const src = ctx.createBufferSource(), r = src.playbackRate, x = rate * (layer ? 2 ** ((layer.cents || 0) / 1200) : 1);
+      src.buffer = buffer;
+      if (loop) { src.loop = true; src.loopStart = loop[0]; src.loopEnd = loop[1]; }
+      if (scoop) {
+        r.setValueAtTime(x * 2 ** (scoop / 12), when);
+        r.exponentialRampToValueAtTime(x, when + Math.min(0.09, dur * 0.5));
+      } else r.setValueAtTime(x, when);
+      if (fall) {
+        r.setValueAtTime(x, when + dur * 0.5);
+        r.exponentialRampToValueAtTime(x * 2 ** (fall / 12), end);
+      }
+      if (layer && layer.gain != null && layer.gain !== 1) { const lg = ctx.createGain(); lg.gain.value = layer.gain; src.connect(lg).connect(head); made.push(lg); } else src.connect(head);
+      src.start(when, offset);
+      src.stop(off);
+      sounding.add(src);
+      if (first) src.onended = () => sounding.delete(src);
+      else first = src;
+    }
+    first.onended = () => { sounding.delete(first); for (const n of made) n.disconnect(); };
+    return first;
   };
   io.stopAll = () => {
     for (const s of sounding) { try { s.stop(); } catch {} }

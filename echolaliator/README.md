@@ -213,16 +213,49 @@ and some patterns roll their chords like a strum. The more notes, the quieter
 each one. Voicings and rhythm are rewritten as one of the changes over time.
 
 **The front panel (looper).** The page opens on "Tap to start", which turns
-on the sound and the microphone; it is listening from then on. After that
-there are no words but the pads': a round play/pause button whose ring is the
-microphone level; bars for the loop's level; a wide Record pad; eight pads
-for what it can be playing (groove, breakdown, drop out, bridge, big fill,
-solo break, crazy solo, sample); and the speaker/headphones switch. Each pad
-has a lamp: lit for what is happening now, blinking for what comes next (the
-event it has chosen for the next loop, or a gap on its way, on Record).
-Tapping a pad switches to it at once, not at the next loop. Record lights
-while it is taking sound in; tap it to record now, and it lets go when you
-stop. The bank, the grid and every setting are behind the settings button.
+on the sound and the microphone. Then, top to bottom: a dice button (new
+chords, and a new sound and pattern for every part), the round play/pause
+button, and a start-again button (throws away every sound, puts the settings
+back and records a first sound); bars for the loop's level; a wide Record
+pad; eight pads for what it can be playing and a wide Build + drop pad; and
+the style button. Each pad has a lamp: lit for what is happening now,
+blinking on the beat for the last four beats before something it has chosen
+starts. Tapping a pad switches to it at once. The bank, the grid and every
+setting are behind the settings button. Settings are not kept between visits.
+
+**When it records (looper).** There is one way of working, whatever the
+sound comes out of. It records until it has a first sound, in the gaps it
+leaves by itself, and when you tap Record, which silences the loop and lets
+go when your sound ends. The ring round the play button shows the microphone
+level only while it is recording.
+
+**Styles (looper).** The style button steps through five, and with "Style
+changes by itself" on it moves on now and then (the button's lamp blinks
+first). A style is a tempo, its own pattern writers (`STYLE_GEN` in
+`pattern.js`) and a treatment for each part (`STYLES` in `looper.js`, effects
+in `fx.js`):
+
+- Electro: what it always did.
+- Dubstep (140): half-time drums, and a bass of long notes, tripled and
+  distorted, whose filter opens and shuts at a speed that changes from note
+  to note, some of them ending in a dive of one or two octaves.
+- Dub (76, triplet swing): kick and rim together on the third beat, chords
+  chopping the off-beats, a bass that plays a short tune and leaves room, and
+  a few melody notes thrown into an echo that feeds back and does not quite
+  keep time.
+- Ambient (72): soft irregular ticks in a figure that repeats, long chords
+  and bass notes that swell in and ring in a hall, a slow high melody.
+- Minimal (132): a steady pulse, a short figure going round against the bar,
+  chords repeated in a swell. It starts with two parts and the rest come in
+  one by one; over time the figure gains notes and slips a step at a time.
+
+A note longer than the piece of recording that plays it goes round the held
+part of the piece, a whole number of waves long.
+
+**Build + drop (looper).** Everything stops but a snare roll that doubles up
+and climbs and a rising melody, while the bottom of the sound is filtered
+away; two steps of silence; then everyone at once with the bass wobbling and
+starting on a dive, for a few loops, ending in a breakdown.
 
 **The first recording (looper).** The first sound is the whole band for a
 while, so it is kept back until it is two seconds long or has three notes in
@@ -245,3 +278,4 @@ OfflineAudioContext and compares it, second by second, with
 level of the audio (within a few percent). Open the page to run it and to
 listen to the render, or run `node tools/looper-harness.mjs` (add `--update`
 to accept the new output after a change that is meant to alter the sound).
+It also reports how long the audio of each style takes to render.
