@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>How the Echolaliator looper works</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/base.css">
+<link rel="stylesheet" href="looper.css">
+<style>
+  main.doc { max-width: 720px; display: block; padding: 28px 20px calc(60px + env(safe-area-inset-bottom)); font-size: 16px; line-height: 1.6; }
+  .doc h1 { font: 600 32px/1.15 'Space Grotesk', sans-serif; margin: 10px 0 8px; }
+  .doc h2 { font: 600 22px/1.2 'Space Grotesk', sans-serif; margin: 44px 0 10px; padding-top: 18px; border-top: 1px solid var(--line); }
+  .doc h3 { font: 600 16px/1.3 Inter, sans-serif; margin: 24px 0 6px; color: var(--accent); }
+  .doc p, .doc li { color: #D5DAE3; }
+  .doc p { margin: 0 0 12px; }
+  .doc ul, .doc ol { margin: 0 0 14px; padding-left: 22px; }
+  .doc li { margin-bottom: 5px; }
+  .doc .lede { font-size: 18px; color: var(--text); }
+  .doc a { color: var(--accent); }
+  .doc code { font: 13px ui-monospace, Menlo, monospace; background: var(--well); padding: 1px 5px; border-radius: 4px; }
+  .doc table { width: 100%; border-collapse: collapse; margin: 6px 0 16px; font-size: 14.5px; }
+  .doc th, .doc td { text-align: left; vertical-align: top; padding: 7px 10px 7px 0; border-bottom: 1px solid var(--line); }
+  .doc th { color: var(--dim); font-weight: 500; white-space: nowrap; }
+  .doc nav { columns: 2; column-gap: 24px; font-size: 14.5px; margin: 14px 0 0; }
+  .doc nav a { display: block; padding: 3px 0; text-decoration: none; }
+  .doc .note { border-left: 3px solid var(--line2); padding: 2px 0 2px 14px; color: var(--dim); }
+  .doc .wide { overflow-x: auto; }
+  @media (max-width: 520px) { .doc nav { columns: 1; } }
+</style>
+</head>
+<body>
+<main class="doc">
+<p><a href="./">← Back to the looper</a></p>
+<h1>How the looper works</h1>
+<p class="lede">The looper is a six-part band whose only instruments are the sounds you record. This page describes what it does to those sounds and how it decides what to play, in the terms a producer or theorist would use. Numbers are the ones in the code.</p>
+
+<nav aria-label="Contents">
+  <a href="#path">1. The signal path</a>
+  <a href="#recording">2. Recording</a>
+  <a href="#analysis">3. Analysis and slicing</a>
+  <a href="#casting">4. Casting: which slice plays which part</a>
+  <a href="#pitch">5. Key, scale and re-pitching</a>
+  <a href="#sequencer">6. The sequencer</a>
+  <a href="#harmony">7. Harmony and voicing</a>
+  <a href="#patterns">8. How the parts are written</a>
+  <a href="#form">9. Form: change, events and solos</a>
+  <a href="#styles">10. Styles</a>
+  <a href="#mix">11. Effects and the mix</a>
+  <a href="#limits">12. What it cannot do</a>
+</nav>
+
+<h2 id="path">1. The signal path</h2>
+<ol>
+  <li>A level gate cuts the microphone signal into recordings.</li>
+  <li>Each recording is analysed (onsets, pitch, brightness, noisiness) and sliced into pieces, typically one per note or hit.</li>
+  <li>Slices are cast as kick, snare, hat, bass, chords and melody according to their timbre and pitch.</li>
+  <li>A step sequencer on a sixteenth-note grid plays the slices as a sampler would: one-shots for drums, re-pitched by resampling for the pitched parts.</li>
+  <li>Patterns, chord progression, sound choices and arrangement are generated, and keep being regenerated, by rule-based generators with weighted randomness. There is no machine learning anywhere in it.</li>
+</ol>
+<p>Everything runs in the browser with the Web Audio API. Nothing is uploaded.</p>
+
+<h2 id="recording">2. Recording</h2>
+<p>The gate's threshold floats 10 dB above a running estimate of the room's noise floor. The estimate follows the level down quickly and up slowly, and only updates while nothing is being recorded. A recording starts when the level crosses the threshold (with about 40 ms of pre-roll, so attacks are not clipped) and ends after a pause. A recording with gaps in it, such as a rhythm, earns a longer pause before it is taken to be over.</p>
+<p>The loop plays out loud, so the microphone is only used when the loop is not sounding:</p>
+<ul>
+  <li><b>The first recording.</b> It has to carry the whole band for a while, so it is held back until it is 2 seconds long or contains 3 slices; sounds made meanwhile are appended (up to 4 seconds). After 5 seconds with nothing more it goes with what it has.</li>
+  <li><b>Gaps.</b> Every few loops the band plays a hit and stops for half a bar or a bar (stop-time). The gate opens for that silence, offset by the estimated output-plus-input latency so the band's own last hit is not recorded.</li>
+  <li><b>Record.</b> The master gain is ducked to zero (the sequencer keeps counting), the gate opens, and it closes when your sound ends, after 5 seconds of nothing, or at a hard limit.</li>
+</ul>
+<p>No recording is longer than one loop. The bank holds 24; after that the oldest one not in use is dropped.</p>
+
+<h2 id="analysis">3. Analysis and slicing</h2>
+<h3>Measurements</h3>
+<ul>
+  <li><b>Onsets</b>: peaks of spectral flux (frame-to-frame increase in the magnitude spectrum) above a local average.</li>
+  <li><b>Pitch</b>: YIN on a decimated copy of the signal, one estimate every 10 ms, with frames that are not clearly periodic marked unpitched. It is monophonic: a chord or two voices at once will read as unpitched or as one of the notes.</li>
+  <li><b>Brightness</b>: spectral centroid. <b>Noisiness</b>: spectral flatness. Both are taken at the start of each slice, because that is what makes a hit sound like a kick, a snare or a hat.</li>
+  <li><b>Pulse</b>: for candidate beat periods, how tightly the onsets cluster on an evenly spaced grid (the length of the mean of unit vectors at each onset's phase). If the first recording has at least 4 slices and a regularity above 0.9, its tempo is adopted, limited to 70–150 bpm. Otherwise the tempo stays where it was (100 by default).</li>
+  <li><b>Tune</b>: the pitch track is segmented into notes (stretches that stay within most of a semitone). Three or more notes with at least two different pitches count as a tune, which the melody part can borrow.</li>
+</ul>
+<h3>Where it cuts</h3>
+<p>The looper cuts more finely than the onset detector alone, to get as many usable pieces as it can from one recording:</p>
+<ul>
+  <li>at each detected onset, with the cut then moved to where the level first reaches a fifth of the local peak;</li>
+  <li>at any rise in level to double within 20 ms from something quiet;</li>
+  <li>at each change of note in the pitch track;</li>
+  <li>and any stretch still longer than 0.7 s is divided into pieces of about 0.35 s.</li>
+</ul>
+<p>Each slice records whether it begins with a real attack or starts mid-sound, its peak level, a normalising gain, and whether it contains a <i>held note</i>: at least 0.2 s, at least 70% of it pitched, without too much pitch wobble.</p>
+
+<h2 id="casting">4. Casting: which slice plays which part</h2>
+<div class="wide"><table>
+  <tr><th>Part</th><th>Ranked by</th><th>Then</th></tr>
+  <tr><td>Kick</td><td>Lowest spectral centroid</td><td>Tuned down so it is low: by octaves if its pitch is above C3, or by enough to bring its centroid under about 900 Hz, to a limit of two octaves</td></tr>
+  <tr><td>Snare</td><td>Highest spectral flatness</td><td></td></tr>
+  <tr><td>Hat</td><td>Highest spectral centroid</td><td>Played an octave up if it shares a recording with the snare or kick. At most 160 ms long</td></tr>
+  <tr><td>Bass</td><td>Lowest pitch</td><td>A sound recorded above A3 is played an octave down</td></tr>
+  <tr><td>Chords</td><td>Longest held note</td><td>Only slices with a held note qualify; until one exists the chord part waits</td></tr>
+  <tr><td>Melody</td><td>Pitched, and longer (up to half a second)</td><td></td></tr>
+</table></div>
+<p>The choice is random among the top quarter of the ranking, so recasting gives a different but still plausible sound. For drums, slices that do not begin with an attack, or that are faint compared with the rest of their recording, are penalised, and drum hits use a louder "punch" normalisation.</p>
+<p>Each part also gets alternates. A drum gets up to three more slices and plays its ghost notes (velocity under 0.5) on those, like round-robin samples. Bass and melody get up to seven more slices from the same recording, and each note is played by the slice whose recorded pitch is closest to it, like a small multisample.</p>
+<p>A new recording is given at least one part immediately and heard within a beat. Everything else waits for the next loop boundary.</p>
+
+<h2 id="pitch">5. Key, scale and re-pitching</h2>
+<p><b>Key.</b> The tonic is the pitch class of the first clearly pitched slice you record. It is not inferred statistically; you set it by what you sing first.</p>
+<p><b>Scale.</b> Minor pentatonic by default; major pentatonic, natural minor, major and Dorian are in the settings. All pitch material is written in scale degrees and resolved to semitones at playback, so changing the scale re-harmonises everything.</p>
+<p><b>Re-pitching</b> is plain resampling (playback rate 2<sup>semitones/12</sup>), as on a classic sampler. Duration and formants move with pitch. To keep sounds recognisable, the transposition is kept small:</p>
+<ul>
+  <li>Each note is folded by octaves until it lies within a tritone of the recorded pitch of the slice playing it, and among a part's slices the one needing the least shift is used.</li>
+  <li>In the melody, a note within a semitone of the slice's own pitch, or more than a major third away, is played <i>unshifted</i>. So the melody is partly the written line and partly your recording at its own pitch. Notes a solo deliberately plays outside the key keep their shift.</li>
+  <li>When a melody is written, about 60% of its notes are moved (by up to two scale steps) onto degrees the sound was actually recorded at.</li>
+  <li>Unpitched slices cast in a pitched part are treated as if they were the tonic.</li>
+</ul>
+<p><b>Length.</b> A bass or melody note plays more of the recording than its written length (about 1.25 to 1.7 times), running on into whatever followed in the recording, so onsets, tails and consonants survive. Chords start at the sound's own attack and ring 0.6 s past its held note.</p>
+<p><b>Bends</b> are playback-rate ramps: a scoop into a note from 1–2 semitones away over up to 90 ms, or a fall of a third, a fourth or an octave over the second half of the note.</p>
+
+<h2 id="sequencer">6. The sequencer</h2>
+<ul>
+  <li>Six tracks on a sixteenth-note grid, one or two bars long (two by default).</li>
+  <li>A look-ahead scheduler wakes every 25 ms and schedules 120 ms ahead on the audio clock, so timing is sample-accurate. Because cells are read just before they sound, edits ahead of the playhead are heard on the same pass.</li>
+  <li><b>Swing</b> delays the off sixteenths by 16% or 33% of a step (the Dub style fixes it at 33%, a triplet feel).</li>
+  <li><b>Velocity</b> is 0–1 per note and maps to gain as v<sup>1.6</sup>. Accents and ghost notes are written as velocities, not as separate patterns.</li>
+  <li>A cell can hold two notes (thirty-seconds), a length, a pitch degree or a voicing, bends, and per-note effect sends.</li>
+</ul>
+
+<h2 id="harmony">7. Harmony and voicing</h2>
+<p><b>Progressions</b> are lists of chord roots in scale degrees, one chord per equal stretch of the loop. In seven-note scales: 1–6–4–5, 1–4–5–1, 1–7–6–7, 1–1–4–5, 1–3–4–5, and two-chord vamps 1–6, 1–4, 1–5. In a one-bar loop a four-chord progression is often cut to its first two. Pentatonic scales have their own set. Chords are diatonic: built by stacking scale steps on the root, so in a pentatonic scale a "triad" (root, third and fifth scale steps) is a quartal or suspended-sounding shape.</p>
+<p><b>Voicings.</b> A chord pattern picks a main shape of two to five notes and a second colour. In seven-note scales the shapes include open fifths and shells, plain, open, suspended and rootless triads, sevenths, sixths, added ninths, stacked fourths and ninths; about one pattern in seven uses a cluster of adjacent scale steps instead.</p>
+<ul>
+  <li><b>Voice leading:</b> each chord takes whichever inversion and octave puts its average pitch closest to the chord before it.</li>
+  <li><b>Variation within the pattern:</b> from hit to hit a voicing may drop its bottom or top note, invert (bottom note up an octave), switch to the second colour, or add a note on top.</li>
+  <li><b>Strum:</b> some patterns stagger the notes by 12–35 ms.</li>
+</ul>
+<p><b>Playback.</b> A chord is one slice layered at each note of the voicing. The whole voicing is moved by octaves to sit around the pitch the slice was recorded at, and each note is kept within an octave of it. Gain per note falls as 1/√n, with the inner voices a little quieter than the outer two.</p>
+
+<h2 id="patterns">8. How the parts are written</h2>
+<p>These are the default (Electro) generators. Two settings shape all of them: <i>how busy</i> (five levels; the two sparsest take the sparse pattern and remove all but one or two notes a bar) and <i>loud and soft</i> (flat, accents, or "funky": displaced accents and ghost notes).</p>
+<ul>
+  <li><b>Kick:</b> four-on-the-floor, a pocket pattern (beat 1 plus beat 3 or the "and" of 3), or a broken pattern (1, the "and" of 2, the "and" of 3), plus syncopated extras by density. The second bar differs by a note; funky adds quiet pickups a sixteenth before a hit.</li>
+  <li><b>Snare:</b> backbeat on 2 and 4, an optional pushed hit, and ghost notes on the off sixteenths (velocity 0.16–0.32).</li>
+  <li><b>Hat:</b> quarters or off-beats when sparse, eighths, or sixteenths, with either a metric accent pattern or displaced accents such as 3+3+4+2+4.</li>
+  <li><b>Bass:</b> a rhythm template by density, on the chord root, with about one note in five moved to the octave or the fifth.</li>
+  <li><b>Melody:</b> a one-bar rhythm chosen with strong positions three times as likely as weak ones; a stepwise random walk (mostly seconds, some thirds) that snaps to a chord tone on each beat and to the tonic at the end; over two bars the second bar repeats the first half of the first and then answers differently.</li>
+  <li><b>Borrowed tunes:</b> if a recording contains a tune, the melody can play it: rhythm quantised to the grid and scaled by powers of two to fit, pitches mapped to the nearest scale degrees, centred in the range, often sung by a different sound from the one it was recorded with.</li>
+</ul>
+
+<h2 id="form">9. Form: change, events and solos</h2>
+<h3>Change over time</h3>
+<p>Every few bars (a setting) one thing is rewritten at a loop boundary: a drum pattern, the sound playing a part, the melody, the progression with a new bass line, the chord voicing and rhythm, or the bass line alone.</p>
+<h3>Events</h3>
+<p>One event runs at a time. It chooses them itself one loop ahead (the pad's lamp blinks for the last four beats) or you trigger one, in which case it starts immediately and still ends on a loop boundary.</p>
+<div class="wide"><table>
+  <tr><th>Breakdown</th><td>Down to one or two parts (usually including the kick) for two to four loops, then one part re-enters per loop.</td></tr>
+  <tr><th>Drop out</th><td>One or two parts are muted for two to four loops.</td></tr>
+  <tr><th>Bridge</th><td>Two or four loops of an earlier state of the loop (it keeps snapshots and picks one that differs enough in sounds and patterns), then straight back.</td></tr>
+  <tr><th>Big fill</th><td>For the last one or two beats, two parts play fast interlocking, trading or unison figures with a crescendo and thirty-second-note doubling; everyone else stops. Also automatic every two or four loops.</td></tr>
+  <tr><th>Solo break</th><td>The melody improvises for a few loops over a band pared down to its bones (kick on 1, snare on 4, quarter-note hats, whole-note bass and chords).</td></tr>
+  <tr><th>Crazy solo</th><td>The same, mostly fast runs at double speed, with a second sound from a different recording playing the accented and held notes.</td></tr>
+  <tr><th>Sample</th><td>The most interesting recording (many attacks, several pitches, a mix of noise and tone) is played once as recorded, or scratched: stutters, forward and reverse rocking, rolls and pitch bends in rhythm.</td></tr>
+  <tr><th>Build + drop</th><td>See Dubstep below; available in every style.</td></tr>
+  <tr><th>Gap</th><td>Stop-time: a tutti hit, then half a bar or a bar of silence in which it records.</td></tr>
+</table></div>
+<h3>How a solo is built</h3>
+<p>A solo is a chain of gestures: scale runs, arpeggios through the chord tones, a short motif sequenced down or up by step, syncopated stabs, long notes with a scoop or fall, and rests. After a run it usually lands on a chord tone. Up to about a third of the gestures (half in the crazy solo) are <i>side-slipped</i>: played a semitone above or below the key, or a tritone away, before the next gesture returns inside. The last beat or two is a scale run timed to arrive on the tonic on the downbeat where the band comes back.</p>
+
+<h2 id="styles">10. Styles</h2>
+<p>A style sets the tempo, replaces the pattern generators, and changes how each part is processed. The style button steps through them; it can also change by itself.</p>
+<h3>Dubstep, 140 bpm</h3>
+<ul>
+  <li><b>Drums:</b> half-time. Kick on 1 with a syncopated extra, snare on 3, sparse hats (eighths, off-beats or 3+3+2) with a thirty-second roll into the bar line.</li>
+  <li><b>Bass:</b> two to five long notes a bar, mostly the root, sometimes the octave, the fifth or the second degree. Each note has its own wobble rate: the filter cycles once per half note, quarter, eighth, eighth-note triplet or sixteenth.</li>
+  <li><b>The wobble:</b> a resonant low-pass (Q 7) whose cutoff is swept 4.5 octaves, from about 110 Hz to 2.5 kHz, by a sine LFO locked to the tempo.</li>
+  <li><b>Thickness:</b> three layers of the same slice: unison, an octave down detuned 7 cents, and 11 cents sharp. The sum goes through a tanh waveshaper and a slow flanger (a 4 ms delay modulated ±2.8 ms at 0.19 Hz, with feedback).</li>
+  <li><b>Dives:</b> the last bass note of a bar often falls one or two octaves; the melody's last note falls an octave or two as well.</li>
+  <li><b>Build + drop:</b> the band stops for a snare roll that goes from quarters to eighths to sixteenths to thirty-seconds while rising a fifth in pitch, a melody climbing the scale, and a high-pass on the whole mix sweeping from 20 Hz to 1.6 kHz. Two sixteenths of silence, then everyone enters with the bass wobbling and starting on a two-octave dive. After two to four loops it falls into a breakdown.</li>
+</ul>
+<h3>Dub, 76 bpm, triplet swing</h3>
+<ul>
+  <li><b>Drums:</b> a one-drop (kick and rim together on beat 3, nothing on 1) three times in four, otherwise steppers (kick on every beat). Hats on eighths with the off-beats accented.</li>
+  <li><b>Skank:</b> short chords on beats 2 and 4, sometimes doubled with a swung sixteenth.</li>
+  <li><b>Bass:</b> a short melodic figure in the first half of the bar moving among root, third, fifth and octave, then space. Low-passed at 420 Hz and doubled an octave down.</li>
+  <li><b>Melody:</b> two to four notes, the same every bar, sent almost entirely to the echo.</li>
+  <li><b>Echo:</b> a dotted-eighth delay set 1.5% short of exact, with 62% feedback through a 350 Hz to 2.2 kHz band, its time drifting ±6 ms at 0.31 Hz. The last chord of the loop is sometimes thrown into it.</li>
+</ul>
+<h3>Ambient, 72 bpm</h3>
+<ul>
+  <li><b>No backbeat:</b> very quiet hats in an irregular grouping that repeats (such as 3+3+2+3+3+2 sixteenths), some doubled as flams; two or three soft snare touches; at most one soft kick per loop.</li>
+  <li><b>Harmony:</b> one four- or five-note voicing per chord, held for its whole duration, strummed over about a third of a second, with a 0.45 s attack and 1.2 s release into a reverb.</li>
+  <li><b>Bass:</b> a drone on each root, low-passed at 500 Hz.</li>
+  <li><b>Melody:</b> two or three long notes a bar in the upper octave, moving by step with occasional leaps of a fourth or fifth, each landing on a chord tone, half of them scooped from a tone below.</li>
+  <li><b>Sustain:</b> see below; this is what lets a short recording hold a chord for two bars.</li>
+</ul>
+<h3>Minimal, 132 bpm</h3>
+<ul>
+  <li><b>Figure:</b> the melody is a cell of three to six pitches, from the chord tones in two octaves, cycling in sixteenths. Cells of 3, 5 or 6 drift against the 16-step bar and reset each loop. It begins with some of its notes missing.</li>
+  <li><b>Process:</b> instead of the usual changes, the figure gains a note (additive process), occasionally loses one, or the whole part shifts one sixteenth later against the others (phasing). The snare or kick can shift the same way.</li>
+  <li><b>Pulse:</b> chords repeated on every eighth with a velocity swell across the bar; hats on eighths accented 3+3+2; a snare cross-rhythm in threes.</li>
+  <li><b>Entry:</b> it starts with hat and melody alone and adds a part per loop.</li>
+</ul>
+<h3>Sustaining a short sample</h3>
+<p>In Ambient, and for the Dubstep bass, a note that outlasts its slice is played from a loop built once per slice: up to 0.8 s of its held note, trimmed to a whole number of periods of its measured pitch, with the last 30 ms cross-faded into the audio that precedes the loop start. That removes the click at the loop point; it also removes the sound's natural attack, which the slow fade-in or the filter covers.</p>
+
+<h2 id="mix">11. Effects and the mix</h2>
+<ul>
+  <li><b>Sends:</b> each part, and any single note, can be sent to the echo and the reverb by an amount. The echo's time follows the tempo.</li>
+  <li><b>Reverb:</b> convolution with a synthetic 1.8 s impulse (noise with an exponential decay that darkens over time). It is only created the first time Ambient plays, because it is the most expensive thing in the graph.</li>
+  <li><b>Bus:</b> everything passes through a high-pass that sits at 10 Hz except during a build.</li>
+  <li><b>Master:</b> a limiter (compressor at −8 dB threshold, 12:1, 2 ms attack, 120 ms release) so layered slices cannot clip.</li>
+  <li><b>Envelopes:</b> every slice gets a 3 ms fade-in and a 12 ms fade-out to avoid clicks; drums use an exponential decay over their length.</li>
+  <li><b>Silences:</b> before a gap, a fill or a drop, note tails are shortened so nothing rings into the silence.</li>
+</ul>
+
+<h2 id="limits">12. What it cannot do</h2>
+<ul>
+  <li><b>Formants move with pitch.</b> Resampling is the only pitch shifter, which is why transpositions are kept small and many melody notes are left at their recorded pitch.</li>
+  <li><b>Pitch tracking is monophonic</b> and can be an octave off on breathy or very low sounds. A wrong pitch on the first note gives a wrong tonic.</li>
+  <li><b>Chords are one timbre.</b> Every note of a voicing is the same slice re-pitched.</li>
+  <li><b>No modulation.</b> The key and scale are fixed until you change the scale; "outside" playing happens only as side-slips in solos.</li>
+  <li><b>Metre is 4/4</b> on a sixteenth grid; triplets exist only as swing and as LFO rates.</li>
+  <li><b>It does not listen to itself.</b> Choices are made from the analysis of each recording, not from how the mix sounds.</li>
+</ul>
+<p class="note">The source is in <code>looper/looper.js</code> (casting, events, scheduling), <code>looper/pattern.js</code> (all pattern generators), <code>looper/fx.js</code> (effects), <code>analysis.js</code> and <code>shared/phrase.js</code> (analysis and slicing).</p>
+<p><a href="./">← Back to the looper</a></p>
+</main>
+</body>
+</html>
