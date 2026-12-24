@@ -229,6 +229,16 @@ leaves by itself, and when you tap Record, which silences the loop and lets
 go when your sound ends. The ring round the play button shows the microphone
 level only while it is recording.
 
+**Keeping what it plays (looper).** "Record what it plays" in the settings
+records the output (after the limiter) to an .m4a, or a .webm where the
+browser cannot make one; Save hands it to the share sheet or downloads it.
+
+**Headphones (looper).** On iOS, out of the loudspeaker, the microphone has
+to be opened with echo cancellation, which is voice processing and loses
+sounds that are not speech. When the list of microphones shows headphones,
+it is reopened without. With more than one microphone there is a chooser in
+the settings: the phone's own is usually better than a headset's.
+
 **Styles (looper).** The style button steps through five, and with "Style
 changes by itself" on it moves on now and then (the button's lamp blinks
 first). A style is a tempo, its own pattern writers (`STYLE_GEN` in

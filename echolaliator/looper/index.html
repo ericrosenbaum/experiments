@@ -59,6 +59,15 @@
       <div id="level"></div>
     </div>
   </section>
+  <label id="micPick" class="pick" hidden><span class="lab">Microphone</span><select id="micSelect"></select></label>
+
+  <section class="tape" aria-label="Recording of what it plays">
+    <div class="taperow">
+      <button id="tape" aria-pressed="false"><i></i><span id="tapeLabel">Record what it plays</span></button>
+      <button id="tapeSave" hidden>Save</button>
+    </div>
+    <audio id="tapePlay" controls hidden></audio>
+  </section>
 
   <section aria-label="Sounds">
     <div class="bankrow">

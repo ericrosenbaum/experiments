@@ -7,6 +7,12 @@
 // what browser video calls do there (echo cancellation on, playback through
 // an <audio> element). Overrides for trying things on a real phone:
 //   ?ec=0|1  ?out=el|ctx  ?session=auto|par
+// Echo cancellation is the phone's voice processing: it is built for speech and thins out or
+// drops other sounds (instruments, claps), so it is only used when there is no way round it.
+// Once the microphone is open we can see what is plugged in: with headphones of any kind
+// (their microphone appears in the list) echo cancellation goes off and sound comes straight
+// from the audio context.
+const HEADPHONES = /airpods|headphone|headset|earbud|earphone|buds|beats|bluetooth|hands-?free/i;
 export const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
 // ctx: an audio context to use instead of making one (an OfflineAudioContext, for tests);
@@ -21,7 +27,8 @@ export function createAudioIO({ headphones = false, onChunk, ctx: given = null }
   };
   const io = { ctx: null, master: null, sr: 48000, micOpen: false, cfg };
   const sounding = new Set();
-  let outEl = null, micStream = null, micNode = null, busy = false;
+  let outEl = null, micStream = null, micNode = null, busy = false, limiter = null, micId = null, tape = null;
+  io.mics = []; // [{ id, label }], known once the microphone has been opened
 
   const setSession = (type) => {
     try { if (navigator.audioSession && navigator.audioSession.type !== type) navigator.audioSession.type = type; } catch {}
@@ -33,7 +40,7 @@ export function createAudioIO({ headphones = false, onChunk, ctx: given = null }
       const ctx = io.ctx = given || new AudioContext({ latencyHint: 'interactive' });
       io.sr = ctx.sampleRate;
       io.master = ctx.createGain();
-      const limiter = ctx.createDynamicsCompressor(); // many layered slices must not clip
+      limiter = ctx.createDynamicsCompressor(); // many layered slices must not clip
       Object.assign(limiter.threshold, { value: -8 });
       Object.assign(limiter.knee, { value: 6 });
       Object.assign(limiter.ratio, { value: 12 });
@@ -46,7 +53,7 @@ export function createAudioIO({ headphones = false, onChunk, ctx: given = null }
         outEl = new Audio();
         outEl.srcObject = out.stream;
         outEl.playsInline = true;
-        io.fallback = () => { outEl = null; limiter.disconnect(); limiter.connect(ctx.destination); };
+        io.fallback = () => { if (outEl) outEl.pause(); outEl = null; io.fallback = null; limiter.disconnect(); limiter.connect(ctx.destination); if (tape) limiter.connect(tape.node); };
       } else limiter.connect(ctx.destination);
       // iOS interrupts the context when the audio session changes; pick it
       // back up on the next touch.
@@ -59,7 +66,7 @@ export function createAudioIO({ headphones = false, onChunk, ctx: given = null }
     }
     if (!micStream && !busy) setSession('playback');
     if (!given) io.ctx.resume().catch(() => {});
-    if (outEl && outEl.paused) outEl.play().catch(() => { if (outEl) io.fallback(); });
+    if (outEl && outEl.paused) outEl.play().catch(() => { if (outEl && io.fallback) io.fallback(); });
     return io.ctx;
   };
 
@@ -70,7 +77,18 @@ export function createAudioIO({ headphones = false, onChunk, ctx: given = null }
     try {
       const ctx = io.ensure();
       setSession(cfg.session);
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: cfg.ec, noiseSuppression: false, autoGainControl: false } });
+      const open = () => navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: cfg.ec, noiseSuppression: false, autoGainControl: false, ...(micId ? { deviceId: { exact: micId } } : {}) } })
+        .catch((err) => { if (!micId) throw err; micId = null; return open(); }); // the chosen microphone has gone: whichever there is
+      let stream = await open();
+      try { io.mics = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput' && d.deviceId).map((d) => ({ id: d.deviceId, label: d.label || 'Microphone' })); } catch {}
+      io.micLabel = stream.getAudioTracks()[0].label;
+      io.headphones = HEADPHONES.test(io.micLabel) || io.mics.some((m) => HEADPHONES.test(m.label));
+      if (loud && io.headphones && cfg.ec && Q.get('ec') == null) { // headphones: no need for the phone's voice processing
+        cfg.ec = false;
+        stream.getTracks().forEach((t) => t.stop());
+        stream = await open();
+        if (io.fallback && Q.get('out') == null) io.fallback();
+      }
       if (!micNode) {
         await ctx.audioWorklet.addModule(new URL('./tap-worklet.js', import.meta.url));
         micNode = new AudioWorkletNode(ctx, 'tap');
@@ -91,6 +109,39 @@ export function createAudioIO({ headphones = false, onChunk, ctx: given = null }
     if (micStream) { micStream.source.disconnect(); micStream.getTracks().forEach((t) => t.stop()); micStream = null; }
     setSession('playback');
   };
+
+  // Use another microphone (an id from io.mics); with headphones in, the phone's own is usually the better one.
+  io.useMic = async (id) => {
+    micId = id || null;
+    if (micStream) { io.closeMic(); await io.openMic(); }
+  };
+
+  // Record what comes out (after the limiter) to a compressed file: AAC in an .m4a where the
+  // browser can (Safari, and so every browser on iOS), otherwise Opus in a .webm.
+  io.startRecording = () => {
+    io.ensure();
+    if (tape || typeof MediaRecorder === 'undefined') return false;
+    const type = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'].find((t) => MediaRecorder.isTypeSupported(t)) || '';
+    const node = io.ctx.createMediaStreamDestination(), parts = [];
+    let rec;
+    try { rec = new MediaRecorder(node.stream, { ...(type ? { mimeType: type } : {}), audioBitsPerSecond: 192000 }); } catch { return false; }
+    limiter.connect(node);
+    rec.ondataavailable = (e) => { if (e.data && e.data.size) parts.push(e.data); };
+    rec.start(1000);
+    tape = { node, rec, parts, type: rec.mimeType || type };
+    return true;
+  };
+  io.stopRecording = () => new Promise((done) => {
+    if (!tape) return done(null);
+    const { node, rec, parts, type } = tape;
+    rec.onstop = () => {
+      try { limiter.disconnect(node); } catch {}
+      tape = null;
+      const mime = (type || 'audio/webm').split(';')[0];
+      done({ blob: new Blob(parts, { type: mime }), ext: mime.includes('mp4') ? 'm4a' : mime.includes('ogg') ? 'ogg' : 'webm' });
+    };
+    rec.stop();
+  });
 
   // A first guess at the round trip: the time from scheduling a sound to that
   // sound arriving back in a microphone chunk (output delay + input delay).

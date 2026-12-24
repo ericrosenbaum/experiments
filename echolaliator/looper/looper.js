@@ -1021,6 +1021,50 @@ async function listen(on) {
   } else { record(false); io.closeMic(); if (seg) seg.reset(); levelDb = -100; }
   listening = on;
   renderTransport();
+  renderMics();
+}
+// With more than one microphone to choose from (headphones in, say), a list of them in the settings.
+function renderMics() {
+  const list = io.mics || [];
+  $('micPick').hidden = list.length < 2;
+  $('micSelect').replaceChildren(...list.map((m) => { const o = el('option', '', m.label); o.value = m.id; o.selected = m.label === io.micLabel; return o; }));
+}
+// A recording of what it plays, to keep: started and stopped in the settings, then saved or shared.
+let tape = null; // { t0, timer } while recording; { blob, name, url, secs } once stopped
+const clock = (secs) => `${Math.floor(secs / 60)}:${String(Math.floor(secs % 60)).padStart(2, '0')}`;
+function renderTape() {
+  const on = !!(tape && tape.t0);
+  $('tape').setAttribute('aria-pressed', on);
+  $('tapeLabel').textContent = on ? `Stop recording · ${clock((performance.now() - tape.t0) / 1000)}` : tape ? 'Record again' : 'Record what it plays';
+  $('tapeSave').hidden = $('tapePlay').hidden = !tape || on;
+  if (tape && !on) $('tapeSave').textContent = `Save (${clock(tape.secs)}, .${tape.name.split('.').pop()})`;
+  $('openSettings').classList.toggle('taping', on);
+}
+async function toggleTape() {
+  if (tape && tape.t0) {
+    const { t0, timer } = tape;
+    clearInterval(timer);
+    const r = await io.stopRecording();
+    if (!r || !r.blob.size) { tape = null; say('Nothing was recorded.'); renderTape(); return; }
+    const d = new Date(), two = (x) => String(x).padStart(2, '0');
+    const name = `echolaliator-${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}.${r.ext}`;
+    tape = { blob: r.blob, name, url: URL.createObjectURL(r.blob), secs: (performance.now() - t0) / 1000 };
+    $('tapePlay').src = tape.url;
+  } else {
+    if (tape && tape.url) URL.revokeObjectURL(tape.url);
+    if (!io.startRecording()) { say('This browser cannot record its own sound.'); return; }
+    tape = { t0: performance.now(), timer: setInterval(renderTape, 500) };
+  }
+  renderTape();
+}
+// Hand the file to the phone's share sheet (Files, AirDrop, Messages...) where there is one; otherwise download it.
+async function saveTape() {
+  if (!tape || !tape.blob) return;
+  const file = new File([tape.blob], tape.name, { type: tape.blob.type });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file] }); return; } catch (err) { if (err.name === 'AbortError') return; } }
+  const a = el('a');
+  a.href = tape.url; a.download = tape.name;
+  document.body.append(a); a.click(); a.remove();
 }
 function remove(p, quiet) {
   bank.splice(bank.indexOf(p), 1);
@@ -1365,6 +1409,9 @@ function buildUI() {
   $('closeSettings').onclick = $('scrim').onclick = () => settings(false);
   addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('sheet').hidden) settings(false); });
   $('mic').onclick = () => listen(!listening);
+  $('micSelect').onchange = async (e) => { try { await io.useMic(e.target.value); } catch (err) { say('Could not open that microphone: ' + err.message); } renderMics(); };
+  $('tape').onclick = toggleTape;
+  $('tapeSave').onclick = saveTape;
   $('play').onclick = () => (playing ? stop() : play());
   $('tempo').oninput = (e) => { tempoTouched = true; setTempo(+e.target.value); };
   $('slower').onclick = () => { tempoTouched = true; setTempo(S.bpm - 4); };

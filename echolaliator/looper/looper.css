@@ -134,3 +134,14 @@ main.panel { max-width: 440px; min-height: 100dvh; padding: 18px 20px calc(16px 
 .sheet-tools { display: flex; align-items: center; gap: 10px; }
 .info { display: grid; place-items: center; width: 44px; height: 44px; border: 1px solid var(--line2); border-radius: 50%; background: var(--panel); color: var(--text); }
 .info:hover { border-color: var(--dim); }
+
+.pick { display: flex; align-items: center; gap: 12px; margin: 12px 0 0; }
+.pick select { flex: 1; min-width: 0; min-height: 44px; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line2); border-radius: 10px; padding: 0 10px; }
+.tape { margin: 14px 0 4px; }
+.taperow { display: flex; gap: 10px; }
+#tape { flex: 1; display: flex; align-items: center; gap: 10px; text-align: left; }
+#tape i { width: 12px; height: 12px; border-radius: 50%; background: var(--dim); flex-shrink: 0; }
+#tape[aria-pressed=true] { border-color: var(--danger); }
+#tape[aria-pressed=true] i { background: var(--danger); }
+.tape audio { display: block; width: 100%; margin-top: 10px; }
+.icon.taping { border-color: var(--danger); color: var(--danger); }
