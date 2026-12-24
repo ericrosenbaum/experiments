@@ -239,6 +239,9 @@ sounds that are not speech. When the list of microphones shows headphones,
 it is reopened without. With more than one microphone there is a chooser in
 the settings: the phone's own is usually better than a headset's.
 
+**As an iOS app (looper).** `ios/` holds a native shell for the looper, so it
+can play with the screen locked: see `ios/README.md`.
+
 **Styles (looper).** The style button steps through five, and with "Style
 changes by itself" on it moves on now and then (the button's lamp blinks
 first). A style is a tempo, its own pattern writers (`STYLE_GEN` in
