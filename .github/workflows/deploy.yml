@@ -1,0 +1,12 @@
+name: Deploy
+on:
+  push:
+    branches: [genealogy]
+  workflow_dispatch:
+jobs:
+  deploy:
+    permissions:
+      contents: write
+    uses: ericrosenbaum/experiments/.github/workflows/publish-experiment.yml@main
+    with:
+      name: genealogy

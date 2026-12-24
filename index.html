@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta name="robots" content="noindex">
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Genealogy of Eric Ross Rosenbaum</title>
+<style>
+  :root { --bg:#101011; --card:#222326; --muted:#acb1ba; --text:#f1f5f9; --border:#393b40; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.5 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--text); display:flex; flex-direction:column; height:100dvh; overflow:hidden; }
+  header { padding:14px 22px; border-bottom:1px solid var(--border); background:#17181a; }
+  h1 { margin:0 0 6px; font-size:20px; }
+  .meta { color:var(--muted); font-size:12px; display:flex; gap:14px; flex-wrap:wrap; }
+  .controls { margin-top:10px; display:flex; gap:7px; flex-wrap:wrap; align-items:center; }
+  input, select, button { background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:6px 10px; font-size:13px; }
+  .controls input { width:220px; min-width:120px; }
+  button { cursor:pointer; }
+  button:hover { border-color:#64748b; }
+  #zoom { display:flex; align-items:center; gap:4px; }
+  #scale { min-width:58px; }
+  #matches { color:var(--muted); font-size:12px; }
+  main { display:flex; flex:1; min-height:0; position:relative; }
+  #tree { flex:1; min-width:0; padding:24px; overflow:auto; }
+  #detail { position:relative; width:min(400px,100%); border-left:1px solid var(--border); padding:20px; background:#18191c; overflow:auto; overflow-wrap:anywhere; }
+  #close { float:right; margin-left:8px; }
+  .hidden, [hidden] { display:none !important; }
+
+  /* Outline view */
+  ul.branch { list-style:none; margin:0; padding-left:20px; border-left:1px dashed #334155; }
+  ul.root { padding-left:0; border-left:none; }
+  li.node { margin:4px 0; }
+  .row { display:flex; align-items:center; gap:8px; padding:5px 8px; border-radius:6px; cursor:pointer; border:1px solid transparent; }
+  .row:hover { background:#222326; border-color:#393b40; }
+  .row.active { background:#222326; border-color:#60a5fa; }
+  .badge { font-size:11px; padding:1px 6px; border-radius:99px; font-weight:600; text-transform:uppercase; letter-spacing:.03em; }
+  .st-complete { background:#14532d; color:#86efac; }
+  .st-partial { background:#1e3a5f; color:#93c5fd; }
+  .st-cold { background:#27272a; color:#d4d4d8; }
+  .st-low_confidence { background:#7c2d12; color:#fdba74; }
+  .st-living { background:#581c87; color:#e9d5ff; }
+  .st-open, .st-in_progress { background:#3f3f46; color:#e4e4e7; }
+  .ahn { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; color:var(--muted); font-size:12px; min-width:44px; }
+  .title { font-weight:500; }
+  .toggle { font-family:monospace; color:var(--muted); width:14px; text-align:center; user-select:none; }
+
+  /* Horizontal pedigree graph view */
+  #tree.graph { cursor:grab; --gap:40px; --line:2px solid #676b70; }
+  #tree.dragging { cursor:grabbing; user-select:none; }
+  .graph ul.branch { padding:0; border:0; margin:0; width:max-content; }
+  .graph li.node { display:flex; position:relative; gap:var(--gap); margin:0; }
+  .graph li.node + li.node { margin-top:34px; }
+  .graph .row {
+    --accent:#a7adb6; --tint:#212225;
+    width:268px; height:96px; position:relative; display:block; padding:10px 11px;
+    background:linear-gradient(155deg,#212225,var(--tint)); border:1px solid #44464a;
+    border-left:4px solid var(--accent); border-radius:5px; font-size:13px; line-height:1.35;
+  }
+  .graph [data-status="complete"] > .row { --accent:#72bd76; --tint:#242f2b; }
+  .graph [data-status="partial"] > .row { --accent:#6babff; --tint:#253042; }
+  .graph [data-status="living"] > .row { --accent:#c3a1ef; --tint:#30293b; }
+  .graph [data-status="low_confidence"] > .row { --accent:#ffad77; --tint:#382b25; }
+  .graph .row:is(:hover,.active,:focus-visible) { outline:2px solid var(--accent); }
+  .graph .title, .graph .ahn { font-family:inherit; font-weight:600; font-size:13px; color:inherit; }
+  .graph .ahn::after { content:": "; }
+  .graph .badge { position:absolute; bottom:10px; left:11px; background:none; padding:0; font-weight:400; text-transform:none; color:#dadee4; letter-spacing:0; font-size:12px; }
+  .graph .badge::before { content:""; display:inline-block; width:8px; height:8px; background:var(--accent); border-radius:50%; margin-right:6px; }
+  .graph .confidence { display:none; }
+  .graph .toggle { position:absolute; bottom:6px; right:6px; width:24px; height:24px; border:1px solid #56595f; border-radius:50%; line-height:21px; font-size:16px; }
+  .graph .toggle:hover { background:#47494e; color:white; }
+  .graph .toggle.empty { display:none; }
+  .graph .pic-dot { position:absolute; top:8px; right:8px; font-size:11px; color:var(--muted); }
+  /* Rounded elbow connectors (first parent shares child row; subtree sets elbow height) */
+  .graph [data-parent] > li::before, .graph [data-parent] > li + li::after {
+    content:""; position:absolute; right:100%; top:47px; width:var(--gap); border-top:var(--line);
+  }
+  .graph [data-parent] > li:first-child:not(:only-child)::after {
+    content:""; position:absolute; top:47px; right:calc(100% + 19px); width:19px;
+    height:calc(100% + 26px); border-top:var(--line); border-right:var(--line); border-radius:0 9px 0 0;
+  }
+  .graph [data-parent] > li + li::before { display:none; }
+  .graph [data-parent] > li + li::after { top:39px; height:8px; width:19px; border:0; border-left:var(--line); border-bottom:var(--line); border-radius:0 0 0 9px; }
+
+  /* Detail drawer */
+  .sec { margin-top:16px; }
+  .sec h3 { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:0 0 6px; }
+  .box { background:var(--card); border:1px solid var(--border); border-radius:8px; padding:10px 12px; white-space:pre-wrap; font-size:13px; }
+  .rel-link { color:#93c5fd; text-decoration:none; cursor:pointer; }
+  .rel-link:hover { text-decoration:underline; }
+  .gallery { display:grid; grid-template-columns:repeat(auto-fill,minmax(140px,1fr)); gap:8px; }
+  .gallery figure { margin:0; background:var(--card); border:1px solid var(--border); border-radius:6px; overflow:hidden; cursor:zoom-in; }
+  .gallery img { width:100%; height:110px; object-fit:cover; display:block; }
+  .gallery figcaption { padding:5px 7px; font-size:11px; color:var(--muted); line-height:1.3; }
+  .note { background:var(--card); border-left:3px solid #60a5fa; padding:8px 10px; border-radius:4px; margin-bottom:8px; font-size:12px; white-space:pre-wrap; }
+  .note .nh { color:var(--muted); font-size:11px; margin-bottom:4px; }
+
+  /* Lightbox */
+  #lightbox { position:fixed; inset:0; background:rgba(0,0,0,.88); z-index:50; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:24px; cursor:zoom-out; }
+  #lightbox img { max-width:94vw; max-height:84vh; border-radius:6px; box-shadow:0 12px 40px rgba(0,0,0,.6); }
+  #lightbox p { color:#e2e8f0; margin:10px 0 0; font-size:13px; text-align:center; }
+
+  @media (max-width:980px) {
+    #detail { position:absolute; right:0; inset-block:0; z-index:2; border-left:1px solid var(--border); }
+    header { padding:10px; } h1 { font-size:16px; } #meta { display:none; }
+    .controls { margin-top:6px; } .controls input { width:155px; }
+    #tree { padding:14px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Genealogy of Eric Ross Rosenbaum</h1>
+  <div class="meta" id="meta"></div>
+  <div class="controls">
+    <select id="view" aria-label="View"><option value="graph">Tree view</option><option value="outline">Outline</option></select>
+    <input type="search" id="q" placeholder="Filter by name, place, ID..." />
+    <select id="st">
+      <option value="">All statuses</option>
+      <option value="complete">complete</option>
+      <option value="partial">partial</option>
+      <option value="cold">cold</option>
+      <option value="low_confidence">low_confidence</option>
+      <option value="living">living</option>
+    </select>
+    <button onclick="expandAll(true)">Expand all</button>
+    <button onclick="expandAll(false)">Collapse Gen 5+</button>
+    <div id="zoom">
+      <button onclick="zoomBy(1/1.2)" aria-label="Zoom out">−</button>
+      <button id="scale" onclick="fit(true)" title="Fit to width (minimum 35%)"></button>
+      <button onclick="zoomBy(1.2)" aria-label="Zoom in">+</button>
+    </div>
+    <span id="matches" aria-live="polite"></span>
+  </div>
+</header>
+<main>
+  <div id="tree" class="graph"></div>
+  <aside id="detail" hidden></aside>
+</main>
+<div id="lightbox" hidden onclick="this.hidden=true"><img id="lb-img" alt="" /><p id="lb-cap"></p></div>
+<script>
+const DATA = {"stats":{"generatedAt":"2026-12-24T05:07:39.899Z","totalNodes":47,"maxGeneration":8,"byStatus":{"living":2,"partial":18,"cold":12,"low_confidence":15},"byConfidence":{"high":20,"unverified":12,"low":11,"medium":4},"byGeneration":{"1":1,"2":2,"3":4,"4":8,"5":12,"6":12,"7":6,"8":2},"terminalLeafCount":24,"nonColdLeaves":[],"brokenDeps":[]},"ancestors":[{"id":"A-1","ahnentafel":1,"generation":1,"relation":"Subject (Proband)","title":"Eric Ross Rosenbaum","status":"living","confidence":"high","childId":null,"parentIds":["A-2","A-3"],"summary":"Living.","warmingEvidenceNeeded":"","updatedAt":"2026-12-21T15:04:09.409Z"},{"id":"A-2","ahnentafel":2,"generation":2,"relation":"Father","title":"Charles Rosenbaum","status":"living","confidence":"high","childId":"A-1","parentIds":["A-4","A-5"],"summary":"Living.","warmingEvidenceNeeded":"","updatedAt":"2026-12-21T15:10:08.380Z"},{"id":"A-3","ahnentafel":3,"generation":2,"relation":"Mother","title":"Barbara F. (Feuer) Rosenbaum","status":"partial","confidence":"high","childId":"A-1","parentIds":["A-6","A-7"],"summary":"Died 10 Sep 2022, of Lexington, MA (Levine Chapels obituary, dignitymemorial.com/obituaries/brookline-ma/barbara-rosenbaum-licsw-10921604). LICSW; Skidmore, Boston University, Simmons School of Social Work; therapist in Lexington and Sudbury. Parents named as Bernard and Joan (Kaplan) Feuer, formerly of Port Chester, NY. Buried Beit Olam East Cemetery, Wayland, MA. Born 1951, probably New York (family memory only).","warmingEvidenceNeeded":"Birth record or headstone at Beit Olam East for birth date and place.","updatedAt":"2026-12-21T15:09:43.092Z"},{"id":"A-4","ahnentafel":4,"generation":3,"relation":"Paternal grandfather","title":"Ralph Nathan Rosenbaum","status":"partial","confidence":"high","childId":"A-2","parentIds":["A-8","A-9"],"summary":"Born 10 Sep 1910, New York; died 23 Jan 1997 (dates read from grave marker, Sharon Memorial Park, Sharon MA, Sec 39 Lot 433 Space 4, Find a Grave 124764903). Marker Hebrew: Reuven ben Yisrael. 1950 census, Newton MA, ED 26-49 sheet 29: Ralph N, 39, born New York, executive, toy manufacturing plant; wife Ruth L, 38; two sons, both born Maryland. Named as son, of West Newton, in mother Viola P. Rosett obituary (Newton Graphic, 7 Nov 1984). Sisters Amy Becker and Alice R. Ross. Unread leads: MIT class of 1933; president Winchester Toy and Novelty Co, Boston, c. 1957-58; treasurer Williams and Rosenbaum Inc, importers, 1961-74.","warmingEvidenceNeeded":"NY birth certificate 10 Sep 1910; Social Security application; 1915/1920 census household with Nathan, Viola, Ralph, Amy, Alice; WWII draft card; 1940 census Baltimore MD; marriage record c. 1934-36.","updatedAt":"2026-12-21T15:23:02.730Z","media":[{"src":"evidence/headstones/A4-ralph-n-rosenbaum-headstone-1.jpg","caption":"A4 ralph n rosenbaum headstone 1"}]},{"id":"A-5","ahnentafel":5,"generation":3,"relation":"Paternal grandmother","title":"Ruth Helene (Ross) Rosenbaum","status":"partial","confidence":"high","childId":"A-2","parentIds":["A-10","A-11"],"summary":"Born 8 Oct 1911, Massachusetts; died 14 Feb 2006, formerly of West Newton (Boston Globe death notice 15 Feb 2006, legacy.com id=26180057). Married Ralph Nathan Rosenbaum 10 Jun 1935 (family workbook). Middle name Helene per family workbook (1950 census L is likely an enumerator error). Daughter of Charles Ross (born Rosnosky) and Meta Davidson; siblings Ralph Adolph Ross (1908-2000, married Alice Frances Rosenbaum, Ralph N. Rosenbaum's sister) and Eleanor Rose Ross (b. 1921). Two sons. Buried Sharon Memorial Park Sec 39 Lot 433 Space 3, Find a Grave 128333595. Source: a family-tree workbook compiled 2008-2020 by a Rosnosky-line cousin, partly copied from Geni profiles. Secondary/compiled.","warmingEvidenceNeeded":"MA birth record 8 Oct 1911 naming Charles and Meta Ross/Rosnosky; 1935 marriage record.","updatedAt":"2026-12-21T16:23:04.274Z","media":[{"src":"evidence/headstones/A5-ruth-ross-rosenbaum-headstone-1.jpg","caption":"A5 ruth ross rosenbaum headstone 1"},{"src":"evidence/headstones/A5-ruth-ross-rosenbaum-headstone-2.jpg","caption":"A5 ruth ross rosenbaum headstone 2"}]},{"id":"A-6","ahnentafel":6,"generation":3,"relation":"Maternal grandfather","title":"Bernard Abraham Feuer","status":"partial","confidence":"high","childId":"A-3","parentIds":["A-12","A-13"],"summary":"Born 3 July 1918, Brooklyn NY; died 2 February 2001, residence Port Chester, Westchester NY (Social Security NUMIDENT, FamilySearch ark:/61903/1:1:6K9W-9D9F; SS application July 1937; parents Isidore Feuer and Rebecca Indyr). WWII draft card, 16 Oct 1940: Bernard Abraham Feuer, 3091 Brighton 5th St Brooklyn, father Mr. Isidore Feuer; NYC Dept of Welfare and St John's law student; later address 68 Pearl St, Port Chester. 1940 census: son, 22, in household of Isadore and Becky Feuer, 3091 Brighton 5th St. 1950 census, Port Chester, ED 60-333 sheet 78: head, 30, lawyer, WWII veteran; wife Joan and a son. Named as father in daughter Barbara's 2022 obituary. Burial not found.","warmingEvidenceNeeded":"Burial and obituary, Feb 2001 (Journal News, White Plains); FamilySearch 1920 and 1930 censuses ('Bernard Fewer'); FamilySearch tree person GJG8-GL1 (Bernard Fewer); Feuer-Kaplan marriage.","updatedAt":"2026-12-22T16:24:51.854Z","media":[{"src":"evidence/census/A6-A12-1940-census-ED24-429C-sheet2A-header.jpg","caption":"A6 A12 1940 census ED24 429C sheet2A header"},{"src":"evidence/census/A6-A12-1940-census-feuer-household-ED24-429C-sheet2A.jpg","caption":"A6 A12 1940 census feuer household ED24 429C sheet2A"},{"src":"evidence/census/A6-A12-A13-1920-census-brooklyn-feuer-household-left.jpg","caption":"A6 A12 A13 1920 census brooklyn feuer household left"},{"src":"evidence/census/A6-A12-A13-1920-census-brooklyn-feuer-household-right.jpg","caption":"A6 A12 A13 1920 census brooklyn feuer household right"},{"src":"evidence/census/A6-A12-A13-1930-census-brooklyn-feuer-household-left.jpg","caption":"A6 A12 A13 1930 census brooklyn feuer household left"},{"src":"evidence/census/A6-A12-A13-1930-census-brooklyn-feuer-household-right.jpg","caption":"A6 A12 A13 1930 census brooklyn feuer household right"},{"src":"evidence/vital-records/A6-A12-bernard-abraham-feuer-wwii-draft-card-1940.jpg","caption":"A6 A12 bernard abraham feuer wwii draft card 1940"}]},{"id":"A-7","ahnentafel":7,"generation":3,"relation":"Maternal grandmother","title":"Joan (Kaplan) Feuer","status":"partial","confidence":"high","childId":"A-3","parentIds":["A-14","A-15"],"summary":"1950 census, Port Chester NY, ED 60-333 sheet 78: wife of Bernard A. Feuer, age 30, born New York. Born c. 1919-20. Maiden name Kaplan from daughter Barbara's 2022 obituary. Marriage not yet found. Death date and burial not found.","warmingEvidenceNeeded":"Feuer-Kaplan marriage license c. 1941-46 (names her parents); 1940 census for Joan Kaplan; SSDI or obituary for death date.","updatedAt":"2026-12-22T04:58:02.396Z"},{"id":"A-8","ahnentafel":8,"generation":4,"relation":"Paternal great-grandfather (father of Ralph)","title":"Nathan Rosenbaum","status":"partial","confidence":"high","childId":"A-4","parentIds":["A-16","A-17"],"summary":"Born c. 1881, Raleigh, N.C., son of Morris Rosenbaum and Frances Brasch (NYC marriage certificate, Kings 1909 no. 9809 (Municipal Archives, image read)): groom Nathan Rosenbaum, 28, single, merchant, residence 207 W 124th St (Manhattan), first marriage. Married Viola Helen Pike 17 Nov 1909 at the Mohawk Hotel, Brooklyn, by Rabbi Maurice H. Harris; witnesses Irving Rosenbaum and Moses J. Lehwald (reading of surname uncertain). Also NYT 19 Nov 1909 notice. This makes him a brother of Solomon Guedalia Rosenbaum (1868-1937), president of the National Cloak & Suit Co., who had the same parents (secondary sources). Ralph born 10 Sep 1910. Living with Viola at Willow Road, Woodmere, L.I., in Feb 1925. Viola later married Max Rosett. Ralph's grave marker reads Reuven ben Yisrael, so Nathan's Hebrew name was probably Yisrael. Death or divorce not found.","warmingEvidenceNeeded":"1900 census NYC with Morris Rosenbaum household; 1910-1930 census; his death record.","updatedAt":"2026-12-24T05:07:30.374Z","media":[{"src":"evidence/obituaries-and-clippings/A8-A9-rosenbaum-pike-wedding-nyt-1909-11-19.jpg","caption":"A8 A9 rosenbaum pike wedding nyt 1909 11 19"},{"src":"evidence/vital-records/A8-A9-A16-A17-A18-A19-marriage-certificate-nathan-rosenbaum-viola-pike-brooklyn-1909.jpg","caption":"A8 A9 A16 A17 A18 A19 marriage certificate nathan rosenbaum viola pike brooklyn 1909"},{"src":"evidence/vital-records/A8-A9-marriage-certificate-1909-signatures-page.jpg","caption":"A8 A9 marriage certificate 1909 signatures page"}]},{"id":"A-9","ahnentafel":9,"generation":4,"relation":"Paternal great-grandmother (mother of Ralph)","title":"Viola Helen (Pike) Rosenbaum Rosett","status":"partial","confidence":"high","childId":"A-4","parentIds":["A-18","A-19"],"summary":"Born c. 1884, Brooklyn, daughter of Israel Emanuel Pike and Rebecca Fox (NYC marriage certificate, Kings 1909 no. 9809 (Municipal Archives, image read): bride Viola Helen Pike, 25, single, of Brooklyn). Married Nathan Rosenbaum 17 Nov 1909, Mohawk Hotel, Brooklyn (also NYT 19 Nov 1909). Sisters Mabel (later Mrs. Justin Rothschild) and Gladys, brother Stanley I. Pike. Named 'Viola P. Rosenbaum' in mother's 1919 death notice; father's funeral held from her home, Willow Road, Woodmere, L.I., Feb 1925. Later married Max Rosett (d. 5 Sep 1954, aged 80; secondary). Died NYC shortly before 7 Nov 1984 (Newton Graphic obituary): survived by daughters Amy Becker and Alice R. Ross, son Ralph N. Rosenbaum. Name confirmed by family.","warmingEvidenceNeeded":"NYT death notice Oct-Nov 1984; NYC death certificate; 1892/1900 census with Pike household in Brooklyn for her birth year.","updatedAt":"2026-12-24T05:07:30.394Z","media":[{"src":"evidence/obituaries-and-clippings/A8-A9-rosenbaum-pike-wedding-nyt-1909-11-19.jpg","caption":"A8 A9 rosenbaum pike wedding nyt 1909 11 19"},{"src":"evidence/obituaries-and-clippings/A9-A18-A19-rebecca-fox-pike-death-notice-nyt-1919-07-05.jpg","caption":"A9 A18 A19 rebecca fox pike death notice nyt 1919 07 05"},{"src":"evidence/obituaries-and-clippings/A9-A18-israel-e-pike-death-notice-nyt-1925-02-12.jpg","caption":"A9 A18 israel e pike death notice nyt 1925 02 12"},{"src":"evidence/obituaries-and-clippings/A9-viola-p-rosett-obit-newton-graphic-1984-11.jpg","caption":"A9 viola p rosett obit newton graphic 1984 11"},{"src":"evidence/vital-records/A8-A9-A16-A17-A18-A19-marriage-certificate-nathan-rosenbaum-viola-pike-brooklyn-1909.jpg","caption":"A8 A9 A16 A17 A18 A19 marriage certificate nathan rosenbaum viola pike brooklyn 1909"},{"src":"evidence/vital-records/A8-A9-marriage-certificate-1909-signatures-page.jpg","caption":"A8 A9 marriage certificate 1909 signatures page"}]},{"id":"A-10","ahnentafel":10,"generation":4,"relation":"Paternal great-grandfather (father of Ruth)","title":"Charles Ross (born Charles Rosnosky)","status":"partial","confidence":"high","childId":"A-5","parentIds":["A-20","A-21"],"summary":"Born 1883, Massachusetts (Boston per family workbook: 27 Jul or 27 Aug 1883, unverified). 1950 census, Boston ED 15-1233 sheet 28, Wallingford Rd (read from image): \"Ross Charles, Head, 67, Mar, Mass, Lawyer, Law Office\"; wife \"Meta D\", 67, born New York. Listed as Mr and Mrs Charles Rosnosky in the Brookline Blue Book 1913-18; \"Wor. Charles Ross\" in Masonic records by 1929-31, so he changed the surname c. 1918-21 (his siblings kept Rosnosky). Buried Mount Auburn Cemetery, Cambridge, interred 13 Mar 1956 (Find a Grave, linked to father Raphael). Death 22 Jan 1956 per workbook (interment date suggests later; unverified). Married Meta Davidson 7 Sep 1907 (workbook). Children Ralph Adolph (1908), Ruth Helene (1911), Eleanor Rose (1921). Son of Raphael Rosnosky and Rose Sternberg. Conflict: Find a Grave also has an infant Charles Rosnosky b. 9 Jul 1883 Boston, d. 1884, no parents listed (probably a cousin).","warmingEvidenceNeeded":"MA death record 1956 (exact date); 1883 Boston birth register; 1907 marriage record; Probate Court name-change petition c. 1918-21.","updatedAt":"2026-12-21T16:55:06.413Z","media":[{"src":"evidence/census/A10-A11-1950-us-census-boston-charles-and-meta-ross-lines.jpg","caption":"A10 A11 1950 us census boston charles and meta ross lines"}]},{"id":"A-11","ahnentafel":11,"generation":4,"relation":"Paternal great-grandmother (mother of Ruth)","title":"Meta (Davidson) Ross","status":"partial","confidence":"high","childId":"A-5","parentIds":["A-22","A-23"],"summary":"Born c. 1882-83, New York (1950 census, Boston, \"Meta D, Wife, 67, New York\"; workbook gives 30 May 1882). Died 3 May 1981, aged 98 (workbook); interred Mount Auburn Cemetery 15 May 1981 (Find a Grave). Married Charles Rosnosky (later Ross) 7 Sep 1907. Children Ralph, Ruth, Eleanor. Daughter of David and Frederica Davidson; brothers Adolph and Max (workbook only).","warmingEvidenceNeeded":"New York birth record c. 1882; 1900 NY census Davidson household; MA death record 1981.","updatedAt":"2026-12-21T16:55:06.433Z","media":[{"src":"evidence/census/A10-A11-1950-us-census-boston-charles-and-meta-ross-lines.jpg","caption":"A10 A11 1950 us census boston charles and meta ross lines"}]},{"id":"A-12","ahnentafel":12,"generation":4,"relation":"Maternal great-grandfather (father of Bernard)","title":"Isidore (Isadore) Feuer","status":"partial","confidence":"high","childId":"A-6","parentIds":["A-24","A-25"],"summary":"Isidore (Isidor/Isadore) Feuer, born c. 1889-90 in Austrian Galicia (1920: Austria; 1930: Poland; 1940: Austria). Immigrated 1906 (1920 census) or 1907 (1930); first papers by 1920, naturalized by 1930. Married Becky c. 1912 (1930: he married at 22, she at 21). Garment worker: 1920 operator, men's clothing; 1930 operator, clothing shop; 1940 operator, men's clothing. Brooklyn households: 1920 (ED 76, sheet 14B, enum. 10 Jan 1920): Isidor 30, Beckie 28, sons Leon 7 and Bernard 1 6/12, and his SISTER Minnie, 19, single, arrived 1914, button-sewer, men's clothing. 1930 (ED 24-526, sheet 7A, enum. 7 Apr 1930): Isidore 40, Beckie 39, Leon 17 (shipping clerk, leather goods factory), Bernard 11; rent $38. 1940 (ED 24-429C): 3091 Brighton 5th St, Isadore 49, Becky 49, Bernard 22. Named as father on Bernard's 1940 draft card and in Bernard's NUMIDENT. Death and burial not found.","warmingEvidenceNeeded":"Naturalization (Brooklyn, c. 1920s): gives birth town and ship. 1906/07 arrival manifest (Ellis Island). Find a Grave / JOWBR. Sister Minnie Feuer, b. c. 1900, arrived 1914.","updatedAt":"2026-12-22T16:29:37.933Z","media":[{"src":"evidence/census/A6-A12-1940-census-ED24-429C-sheet2A-header.jpg","caption":"A6 A12 1940 census ED24 429C sheet2A header"},{"src":"evidence/census/A6-A12-1940-census-feuer-household-ED24-429C-sheet2A.jpg","caption":"A6 A12 1940 census feuer household ED24 429C sheet2A"},{"src":"evidence/census/A6-A12-A13-1920-census-brooklyn-feuer-household-left.jpg","caption":"A6 A12 A13 1920 census brooklyn feuer household left"},{"src":"evidence/census/A6-A12-A13-1920-census-brooklyn-feuer-household-right.jpg","caption":"A6 A12 A13 1920 census brooklyn feuer household right"},{"src":"evidence/census/A6-A12-A13-1930-census-brooklyn-feuer-household-left.jpg","caption":"A6 A12 A13 1930 census brooklyn feuer household left"},{"src":"evidence/census/A6-A12-A13-1930-census-brooklyn-feuer-household-right.jpg","caption":"A6 A12 A13 1930 census brooklyn feuer household right"},{"src":"evidence/vital-records/A6-A12-bernard-abraham-feuer-wwii-draft-card-1940.jpg","caption":"A6 A12 bernard abraham feuer wwii draft card 1940"}]},{"id":"A-13","ahnentafel":13,"generation":4,"relation":"Maternal great-grandmother (mother of Bernard)","title":"Rebecca \"Becky\" (Indyr?) Feuer","status":"partial","confidence":"high","childId":"A-6","parentIds":["A-26","A-27"],"summary":"Rebecca 'Becky'/'Beckie' (Indyr?) Feuer, born c. 1890-91 in Austrian Galicia (1930: Poland). Immigrated 1906 (1920 census) or 1907 (1930); naturalized by 1930. Married Isidore Feuer c. 1912, at about 21. Sons Leon (b. c. 1912, NY) and Bernard Abraham (b. 3 Jul 1918, Brooklyn). Maiden name INDYR per Bernard's NUMIDENT index (possibly a misreading of Indyk). Censuses 1920, 1930 and 1940 in Brooklyn (see A-12). Family memory (via Barbara) confirms 'Becky'.","warmingEvidenceNeeded":"Isidore and Rebecca's marriage, c. 1911-13 (NYC marriage index / Municipal Archives, which covers to 1949). Leon Feuer's NUMIDENT (b. c. 1912) for a 2nd reading of her maiden name. Her death record and headstone.","updatedAt":"2026-12-22T16:29:37.960Z","media":[{"src":"evidence/census/A6-A12-A13-1920-census-brooklyn-feuer-household-left.jpg","caption":"A6 A12 A13 1920 census brooklyn feuer household left"},{"src":"evidence/census/A6-A12-A13-1920-census-brooklyn-feuer-household-right.jpg","caption":"A6 A12 A13 1920 census brooklyn feuer household right"},{"src":"evidence/census/A6-A12-A13-1930-census-brooklyn-feuer-household-left.jpg","caption":"A6 A12 A13 1930 census brooklyn feuer household left"},{"src":"evidence/census/A6-A12-A13-1930-census-brooklyn-feuer-household-right.jpg","caption":"A6 A12 A13 1930 census brooklyn feuer household right"}]},{"id":"A-14","ahnentafel":14,"generation":4,"relation":"Maternal great-grandfather (father of Joan)","title":"Unknown Kaplan (father of Joan)","status":"cold","confidence":"unverified","childId":"A-7","parentIds":[],"summary":"Not identified.","warmingEvidenceNeeded":"Feuer-Kaplan marriage licence c. 1942-46; 1940 census household for Joan Kaplan, born c. 1919-20 New York.","updatedAt":"2026-12-21T15:23:02.826Z"},{"id":"A-15","ahnentafel":15,"generation":4,"relation":"Maternal great-grandmother (mother of Joan)","title":"Unknown (mother of Joan Kaplan)","status":"cold","confidence":"unverified","childId":"A-7","parentIds":[],"summary":"Not identified.","warmingEvidenceNeeded":"Same records as A-14.","updatedAt":"2026-12-21T15:23:02.844Z"},{"id":"A-16","ahnentafel":16,"generation":5,"relation":"Paternal 2nd-great-grandfather","title":"Morris Rosenbaum","status":"partial","confidence":"high","childId":"A-8","parentIds":["A-32","A-33"],"summary":"Named as father of Nathan Rosenbaum (born Raleigh, N.C., c. 1881) on Nathan's 1909 marriage certificate (NYC marriage certificate, Kings 1909 no. 9809 (Municipal Archives, image read)). Secondary sources on his son Solomon G. Rosenbaum describe him: c. 1838-1904 (one online tree; unverified); dry-goods merchant on Fayetteville Street, Raleigh ('Rosenbaum, M.' in Branson & Farrar's N.C. Business Directory 1866-67; store at Fayetteville and Morgan streets 1881); family said to have come to North Carolina from California; moved to New York c. 1884; with his sons helped form the National Cloak & Suit Co. mail-order house in 1888. Other sons: Solomon Guedalia (1868-1937), William, Arthur (b. 1885), probably Irving. Family story of a backpack peddler in the South who reached New York at the start of the Civil War may belong to him; unverified. Not to be confused with Morris David Rosenbaum (1831-1885) of San Francisco and Utah.","warmingEvidenceNeeded":"1870 and 1880 census, Raleigh, Wake County; 1900 census New York (immigration year); NYC death record c. 1904 naming his parents and birthplace.","updatedAt":"2026-12-24T05:07:30.472Z","media":[{"src":"evidence/vital-records/A8-A9-A16-A17-A18-A19-marriage-certificate-nathan-rosenbaum-viola-pike-brooklyn-1909.jpg","caption":"A8 A9 A16 A17 A18 A19 marriage certificate nathan rosenbaum viola pike brooklyn 1909"}]},{"id":"A-17","ahnentafel":17,"generation":5,"relation":"Paternal 2nd-great-grandmother","title":"Frances (Brasch) Rosenbaum","status":"partial","confidence":"high","childId":"A-8","parentIds":["A-34","A-35"],"summary":"Named as mother of Nathan Rosenbaum, maiden name Frances Brasch, on his 1909 marriage certificate (NYC marriage certificate, Kings 1909 no. 9809 (Municipal Archives, image read)). Also named as mother of Solomon G. Rosenbaum (Roslyn Landmark Society). Dates 1846-1896 and parents Salomon Schlaume Brasch and Henriette Ascheim come from one online tree (Geneanet) and are unverified.","warmingEvidenceNeeded":"1870/1880 Raleigh census (her birthplace); NYC death record c. 1896 naming her parents.","updatedAt":"2026-12-24T05:07:30.538Z","media":[{"src":"evidence/vital-records/A8-A9-A16-A17-A18-A19-marriage-certificate-nathan-rosenbaum-viola-pike-brooklyn-1909.jpg","caption":"A8 A9 A16 A17 A18 A19 marriage certificate nathan rosenbaum viola pike brooklyn 1909"}]},{"id":"A-18","ahnentafel":18,"generation":5,"relation":"Paternal 2nd-great-grandfather (father of Viola)","title":"Israel E. Pike","status":"partial","confidence":"high","childId":"A-9","parentIds":["A-36","A-37"],"summary":"Father of Viola Helen Pike, of 231 Harrison St, Brooklyn, in 1909 (NYT wedding notice). Husband of Rebecca Fox (her 1919 death notice). Died 10 Feb 1925 \"in the 71st year of his age\" (born c. 1854-55); father of Mrs. Nathan Rosenbaum, Mrs. Justin Rothschild, Gladys and Stanley I. Pike; funeral from Viola home, Willow Road, Woodmere, L.I.; buried Mount Neboh Cemetery, Cypress Hills (NYT 12 Feb 1925, read from page image). Secondary: SABR biography by Peter Morris identifies him as younger brother of baseball pioneer Lipman Pike, born Dec 1853, son of Emanuel Pike and Jane Lyons; matches wife and death date. SABR sidebar calls him \"Jacob Emanuel Pike\". Family tradition: an oil portrait of Julia Pike and a portrait known as 'General Boaz' came down in the family, with a tradition of kinship to Lipman Pike. Julia (b. 1841), Boaz (1842-1912) and Lipman (1845-1893) were Israel's siblings.","warmingEvidenceNeeded":"Mount Neboh Cemetery burial record and stone; 1860/1870 census with Emanuel and Jane Pike household in Brooklyn listing Israel; his NYC death certificate.","updatedAt":"2026-12-21T15:42:53.715Z","media":[{"src":"evidence/obituaries-and-clippings/A9-A18-A19-rebecca-fox-pike-death-notice-nyt-1919-07-05.jpg","caption":"A9 A18 A19 rebecca fox pike death notice nyt 1919 07 05"},{"src":"evidence/obituaries-and-clippings/A9-A18-israel-e-pike-death-notice-nyt-1925-02-12.jpg","caption":"A9 A18 israel e pike death notice nyt 1925 02 12"},{"src":"evidence/vital-records/A8-A9-A16-A17-A18-A19-marriage-certificate-nathan-rosenbaum-viola-pike-brooklyn-1909.jpg","caption":"A8 A9 A16 A17 A18 A19 marriage certificate nathan rosenbaum viola pike brooklyn 1909"}]},{"id":"A-19","ahnentafel":19,"generation":5,"relation":"Paternal 2nd-great-grandmother (mother of Viola)","title":"Rebecca (Fox) Pike","status":"partial","confidence":"high","childId":"A-9","parentIds":["A-38","A-39"],"summary":"Died Friday 4 Jul 1919 at 300 Central Park West, NYC; \"Rebecca Fox, beloved wife of Israel E. Pike and devoted mother of Viola P. Rosenbaum, Mabel P. Rothschild, Gladys and Stanley I., Lieutenant A.E.F.\" Funeral private (NYT 5 Jul 1919, read from page image). Birth and parents unknown.","warmingEvidenceNeeded":"NYC death certificate July 1919 (names her parents and birthplace); burial record (probably Mount Neboh).","updatedAt":"2026-12-21T15:42:53.753Z","media":[{"src":"evidence/obituaries-and-clippings/A9-A18-A19-rebecca-fox-pike-death-notice-nyt-1919-07-05.jpg","caption":"A9 A18 A19 rebecca fox pike death notice nyt 1919 07 05"},{"src":"evidence/vital-records/A8-A9-A16-A17-A18-A19-marriage-certificate-nathan-rosenbaum-viola-pike-brooklyn-1909.jpg","caption":"A8 A9 A16 A17 A18 A19 marriage certificate nathan rosenbaum viola pike brooklyn 1909"}]},{"id":"A-20","ahnentafel":20,"generation":5,"relation":"Paternal 2nd-great-grandfather (father of Charles Ross)","title":"Raphael Rosnosky","status":"partial","confidence":"high","childId":"A-10","parentIds":["A-40","A-41"],"summary":"Headstone (read from photo): \"FATHER Raphael Rosnosky May 21, 1852 - July 22, 1924\", shared with \"MOTHER Rose Rosnosky August 8, 1858 - January 30, 1920\". Died Boston. Birthplace given in Geni-derived workbook as \"Wöllstein\"; his father Henry was born in Wollstein, Prussia (= Wolsztyn, Posen province), so Raphael was probably born there too; unproven for him. Son of Henry Rosnosky and Zelda Phillips (probably a full brother of Samuel and Isaac, not a half-brother as the workbook says). Married Rose Sternberg; about 13 children incl. Charles (later Ross).","warmingEvidenceNeeded":"MA death record Jul 1924 (birthplace, parents); naturalization record; 1860s passenger list.","updatedAt":"2026-12-21T16:55:06.453Z","media":[{"src":"evidence/headstones/A20-A21-raphael-and-rose-rosnosky-headstone.jpg","caption":"A20 A21 raphael and rose rosnosky headstone"}]},{"id":"A-21","ahnentafel":21,"generation":5,"relation":"Paternal 2nd-great-grandmother (mother of Charles Ross)","title":"Rose (Sternberg) Rosnosky","status":"partial","confidence":"high","childId":"A-10","parentIds":["A-42","A-43"],"summary":"Born 8 Aug 1858, died 30 Jan 1920 (shared headstone with Raphael, read from photo). Born Boston (workbook). Daughter of Simon Sternberg (Sternburg) and Hannah Korn (workbook and Find a Grave, secondary). Wife of Raphael Rosnosky; mother of about 13 incl. Charles.","warmingEvidenceNeeded":"MA birth record Aug 1858; MA death record 1920.","updatedAt":"2026-12-21T16:55:06.472Z","media":[{"src":"evidence/headstones/A20-A21-raphael-and-rose-rosnosky-headstone.jpg","caption":"A20 A21 raphael and rose rosnosky headstone"}]},{"id":"A-22","ahnentafel":22,"generation":5,"relation":"Paternal 2nd-great-grandfather (father of Meta)","title":"David Davidson","status":"low_confidence","confidence":"low","childId":"A-11","parentIds":[],"summary":"Named as Meta Davidson's father in the family workbook (Geni-derived). Nothing else known. Source: a family-tree workbook compiled 2008-2020 by a Rosnosky-line cousin, partly copied from Geni profiles. Secondary/compiled.","warmingEvidenceNeeded":"Meta was born in New York c. 1882: search NYC birth index 1882 and 1900 NY census for a David and Frederica Davidson household with Meta, Adolph and Max.","updatedAt":"2026-12-21T16:55:06.570Z"},{"id":"A-23","ahnentafel":23,"generation":5,"relation":"Paternal 2nd-great-grandmother (mother of Meta)","title":"Frederica Davidson","status":"low_confidence","confidence":"low","childId":"A-11","parentIds":[],"summary":"Named as Meta's mother in the family workbook; maiden name unknown. Source: a family-tree workbook compiled 2008-2020 by a Rosnosky-line cousin, partly copied from Geni profiles. Secondary/compiled.","warmingEvidenceNeeded":"Same as A-22 (New York).","updatedAt":"2026-12-21T16:55:06.589Z"},{"id":"A-24","ahnentafel":24,"generation":5,"relation":"Maternal 2nd-great-grandfather (father of Isidore Feuer)","title":"Unknown Feuer (father of Isidore)","status":"cold","confidence":"unverified","childId":"A-12","parentIds":[],"summary":"Not identified. Isidore was born in Central Europe.","warmingEvidenceNeeded":"Isidore's naturalization papers or marriage record.","updatedAt":"2026-12-21T21:42:21.842Z"},{"id":"A-25","ahnentafel":25,"generation":5,"relation":"Maternal 2nd-great-grandmother (mother of Isidore Feuer)","title":"Unknown (mother of Isidore Feuer)","status":"cold","confidence":"unverified","childId":"A-12","parentIds":[],"summary":"Not identified.","warmingEvidenceNeeded":"Isidore's marriage or death record.","updatedAt":"2026-12-21T21:42:21.860Z"},{"id":"A-26","ahnentafel":26,"generation":5,"relation":"Maternal 2nd-great-grandfather (father of Bernard's mother)","title":"Unknown Indyr/Indyk (father of Rebecca)","status":"cold","confidence":"unverified","childId":"A-13","parentIds":[],"summary":"Not identified.","warmingEvidenceNeeded":"Bernard's birth certificate gives his mother's maiden name.","updatedAt":"2026-12-22T16:24:51.892Z"},{"id":"A-27","ahnentafel":27,"generation":5,"relation":"Maternal 2nd-great-grandmother (mother of Bernard's mother)","title":"Unknown (mother of Rebecca Indyr/Indyk)","status":"cold","confidence":"unverified","childId":"A-13","parentIds":[],"summary":"Not identified.","warmingEvidenceNeeded":"Bernard's birth certificate gives his mother's maiden name.","updatedAt":"2026-12-22T16:24:51.910Z"},{"id":"A-32","ahnentafel":32,"generation":6,"relation":"Paternal 3rd-great-grandfather (father of Morris Rosenbaum)","title":"Unknown Rosenbaum (father of Morris)","status":"cold","confidence":"unverified","childId":"A-16","parentIds":[],"summary":"Not identified.","warmingEvidenceNeeded":"","updatedAt":"2026-12-24T05:07:30.453Z"},{"id":"A-33","ahnentafel":33,"generation":6,"relation":"Paternal 3rd-great-grandmother (mother of Morris Rosenbaum)","title":"Unknown (mother of Morris Rosenbaum)","status":"cold","confidence":"unverified","childId":"A-16","parentIds":[],"summary":"Not identified.","warmingEvidenceNeeded":"","updatedAt":"2026-12-24T05:07:30.471Z"},{"id":"A-34","ahnentafel":34,"generation":6,"relation":"Paternal 3rd-great-grandfather (father of Frances Brasch)","title":"Salomon Schlaume Brasch (lead)","status":"low_confidence","confidence":"low","childId":"A-17","parentIds":[],"summary":"One online tree only (Geneanet, T. Dowling): born 1808, died by 1868. Unverified.","warmingEvidenceNeeded":"Frances Brasch Rosenbaum death record c. 1896.","updatedAt":"2026-12-24T05:07:30.502Z"},{"id":"A-35","ahnentafel":35,"generation":6,"relation":"Paternal 3rd-great-grandmother (mother of Frances Brasch)","title":"Henriette Ascheim (lead)","status":"low_confidence","confidence":"low","childId":"A-17","parentIds":[],"summary":"One online tree only (Geneanet, T. Dowling): 1809 - c. 1863. Unverified.","warmingEvidenceNeeded":"Frances Brasch Rosenbaum death record c. 1896.","updatedAt":"2026-12-24T05:07:30.537Z"},{"id":"A-36","ahnentafel":36,"generation":6,"relation":"Paternal 3rd-great-grandfather (father of Israel E. Pike)","title":"Emanuel Pike, born Emanuel Boas Snoek (lead)","status":"low_confidence","confidence":"medium","childId":"A-18","parentIds":["A-72","A-73"],"summary":"Secondary only, two compiled sources that may share one origin (a PIKE/SNOEK Gedcom by David S. Ross). Born Emanuel Boas Snoek 27 Aug 1820, Amsterdam; died 15 Dec 1874, New York; haberdasher; Pike is the English for Dutch snoek. Married Jane Lyons c. 1840. Ten children: Julia (1841, m. Samuel Cohen 1863), Boaz (1842-1912), Sara, Lipman 'Lip' (1845-1893, baseball), Caroline, Sophia Lenora (m. Samuel G. Fox), Israel (m. Rebecca Fox), Solomon, Rosetta, Charles. Corroboration from this project's own primary reading: Israel E. Pike was buried at Mount Neboh (NYT 12 Feb 1925), where the Pike plot holding Boaz is reported. Sources: Dutch Jewry family page 14292; SABR biographies of Israel Pike and Lip Pike.","warmingEvidenceNeeded":"Israel E. Pike 1925 death certificate naming parents; 1860/1870 Brooklyn census household; Mount Neboh Pike plot burial list; New York Clipper obituary 16 Jan 1875.","updatedAt":"2026-12-24T05:00:07.019Z"},{"id":"A-37","ahnentafel":37,"generation":6,"relation":"Paternal 3rd-great-grandmother (mother of Israel E. Pike)","title":"Jane Lyons (lead)","status":"low_confidence","confidence":"low","childId":"A-18","parentIds":["A-74","A-75"],"summary":"Secondary only: born 5 Dec 1824, New York; died 1 Sep 1898, New York; married Emanuel Pike c. 1840. Parents given as Levij Lions and Esther Solomon. After Emanuel died she and many of the children moved to Boston (SABR). Sources: Dutch Jewry family page 14292; SABR biography of Israel Pike.","warmingEvidenceNeeded":"Her 1898 NYC death certificate naming parents; 1850-1880 census households.","updatedAt":"2026-12-24T05:00:07.057Z"},{"id":"A-38","ahnentafel":38,"generation":6,"relation":"Paternal 3rd-great-grandfather","title":"Unknown Fox (father of Rebecca)","status":"cold","confidence":"unverified","childId":"A-19","parentIds":[],"summary":"Not identified.","warmingEvidenceNeeded":"Rebecca Fox Pike 1919 NYC death certificate.","updatedAt":"2026-12-21T15:42:53.734Z"},{"id":"A-39","ahnentafel":39,"generation":6,"relation":"Paternal 3rd-great-grandmother","title":"Unknown (mother of Rebecca Fox)","status":"cold","confidence":"unverified","childId":"A-19","parentIds":[],"summary":"Not identified.","warmingEvidenceNeeded":"Same as A-38.","updatedAt":"2026-12-21T15:42:53.753Z"},{"id":"A-40","ahnentafel":40,"generation":6,"relation":"Paternal 3rd-great-grandfather","title":"Henry Rosnosky","status":"partial","confidence":"high","childId":"A-20","parentIds":["A-80","A-81"],"summary":"Headstone (read from photo): \"Henry Rosnosky, died Jan. 23, 1901, aged 89 years\" (born c. 1811-12). Corrects the workbook date of 25 Jan 1902. Boston Globe obituary 23 Jan 1901 (transcribed on Find a Grave; original page not seen): born in \"Wollstein, Prussia\" (Wolsztyn, Posen province), came to the US in 1860, a founder of Congregation Ohabei Shalom, Boston; survived by three sons and one daughter. Married Zelda/Selda Phillips c. 1836 (golden wedding reported 1886). Sons incl. Samuel (b. c. 1839), Isaac (b. 1846 New York) and Raphael (b. 1852).","warmingEvidenceNeeded":"Original 1901 Globe page; MA death record 1901 (names his parents); 1860-1900 census.","updatedAt":"2026-12-21T16:55:12.611Z","media":[{"src":"evidence/headstones/A40-henry-rosnosky-headstone.jpg","caption":"A40 henry rosnosky headstone"},{"src":"evidence/portraits/A40-A41-henry-and-zelda-rosnosky-1886-engraving.jpg","caption":"A40 A41 henry and zelda rosnosky 1886 engraving"}]},{"id":"A-41","ahnentafel":41,"generation":6,"relation":"Paternal 3rd-great-grandmother","title":"Zelda (Phillips) Rosnosky","status":"low_confidence","confidence":"medium","childId":"A-20","parentIds":[],"summary":"The workbook calls Raphael's mother \"Rose Philip\" and makes Zelda a different wife, but Boston newspapers report Henry and Zelda (Selda) Rosnosky's golden wedding in 1886 (married c. 1836), with an engraved portrait of the couple (secondary, newspaper unknown); she died 5 Sep 1887 aged 78 (born c. 1809). Henry's 1901 obituary names three sons and one daughter, consistent with one marriage. So \"Rose Philip\" is probably a garbled \"Zelda Phillips\". Medium confidence.","warmingEvidenceNeeded":"Raphael Rosnosky 1924 MA death record naming his mother; Zelda's 1887 MA death record; original 1886 article.","updatedAt":"2026-12-21T16:55:06.513Z","media":[{"src":"evidence/portraits/A40-A41-henry-and-zelda-rosnosky-1886-engraving.jpg","caption":"A40 A41 henry and zelda rosnosky 1886 engraving"}]},{"id":"A-42","ahnentafel":42,"generation":6,"relation":"Paternal 3rd-great-grandfather","title":"Simon Sternberg","status":"low_confidence","confidence":"medium","childId":"A-21","parentIds":[],"summary":"Simon Sternberg (Sternburg), from Germany; died 18 Oct 1869 (Find a Grave, secondary). Named as Rose Sternberg's father in the workbook and on Find a Grave.","warmingEvidenceNeeded":"1860/1870 Boston census; Rose Sternberg 1858 birth record.","updatedAt":"2026-12-21T16:55:06.532Z"},{"id":"A-43","ahnentafel":43,"generation":6,"relation":"Paternal 3rd-great-grandmother","title":"Hannah (Korn) Sternberg","status":"low_confidence","confidence":"medium","childId":"A-21","parentIds":[],"summary":"Hannah (Korn) Sternberg, from Germany; died 25 Apr 1897 (Find a Grave, secondary). Named as Rose Sternberg's mother.","warmingEvidenceNeeded":"Same as A-42.","updatedAt":"2026-12-21T16:55:06.552Z"},{"id":"A-72","ahnentafel":72,"generation":7,"relation":"Paternal 4th-great-grandfather (father of Emanuel Pike)","title":"Boas Israel Snoek (lead)","status":"low_confidence","confidence":"low","childId":"A-36","parentIds":["A-144","A-145"],"summary":"Born 25 Jan 1801, Amsterdam; circumcised 1 Feb 1801 as Boaz ben Israel ben Simon; married Rachel Rodrigues Lopes 12 Jan 1820, Amsterdam. The database lists Emanuel under this family without stating the relationship; the patronymic 'Emanuel Boas' supports it. Emanuel was born seven months after the marriage, when Boas was 19. Dutch Jewry (Akevoth) compiled database, family page 14292, read 23 Dec 2026; no original register viewed.","warmingEvidenceNeeded":"Emanuel Snoek 1820 birth record and the 1820 marriage record, Amsterdam Stadsarchief indexes (free online).","updatedAt":"2026-12-24T05:00:07.096Z"},{"id":"A-73","ahnentafel":73,"generation":7,"relation":"Paternal 4th-great-grandmother (mother of Emanuel Pike)","title":"Rachel Rodrigues Lopes (lead)","status":"low_confidence","confidence":"low","childId":"A-36","parentIds":[],"summary":"Born c. 1803, Amsterdam; married Boas Israel Snoek 12 Jan 1820. Portuguese Sephardic surname; parentage not looked up. Dutch Jewry (Akevoth) compiled database, family page 14292, read 23 Dec 2026; no original register viewed.","warmingEvidenceNeeded":"1820 Amsterdam marriage record names both sets of parents; Portuguese Jewish community registers.","updatedAt":"2026-12-24T05:00:07.018Z"},{"id":"A-74","ahnentafel":74,"generation":7,"relation":"Paternal 4th-great-grandfather (father of Jane Lyons)","title":"Levij Lions (lead)","status":"low_confidence","confidence":"low","childId":"A-37","parentIds":[],"summary":"Born c. 1809, Amsterdam. Given as father of Jane Lyons; note he would be about 15 at her 1824 birth, so one of the dates is likely wrong. Dutch Jewry (Akevoth) compiled database, family page 14292, read 23 Dec 2026; no original register viewed.","warmingEvidenceNeeded":"Jane Lyons Pike 1898 death certificate; 1850 census.","updatedAt":"2026-12-24T05:00:07.038Z"},{"id":"A-75","ahnentafel":75,"generation":7,"relation":"Paternal 4th-great-grandmother (mother of Jane Lyons)","title":"Esther Solomon (lead)","status":"low_confidence","confidence":"low","childId":"A-37","parentIds":[],"summary":"Born c. 1805, Holland. Given as mother of Jane Lyons. Dutch Jewry (Akevoth) compiled database, family page 14292, read 23 Dec 2026; no original register viewed.","warmingEvidenceNeeded":"Jane Lyons Pike 1898 death certificate; 1850 census.","updatedAt":"2026-12-24T05:00:07.057Z"},{"id":"A-80","ahnentafel":80,"generation":7,"relation":"Paternal 4th-great-grandfather","title":"Unknown Rosnosky (father of Henry)","status":"cold","confidence":"unverified","childId":"A-40","parentIds":[],"summary":"Not identified. Henry born c. 1811-12 in Wollstein (Wolsztyn), Prussia.","warmingEvidenceNeeded":"Henry Rosnosky 1901 MA death record (names parents); Wollstein Jewish community registers (Polish State Archives, Poznan).","updatedAt":"2026-12-21T16:55:19.284Z"},{"id":"A-81","ahnentafel":81,"generation":7,"relation":"Paternal 4th-great-grandmother","title":"Unknown (mother of Henry Rosnosky)","status":"cold","confidence":"unverified","childId":"A-40","parentIds":[],"summary":"Not identified.","warmingEvidenceNeeded":"Same as A-80.","updatedAt":"2026-12-21T16:55:19.307Z"},{"id":"A-144","ahnentafel":144,"generation":8,"relation":"Paternal 5th-great-grandfather (father of Boas Israel Snoek)","title":"Israel Simon Samson Snoek (lead)","status":"low_confidence","confidence":"low","childId":"A-72","parentIds":[],"summary":"Named as father of Boas Israel Snoek; consistent with the 1801 circumcision name Boaz ben Israel ben Simon. Dates unknown. Dutch Jewry (Akevoth) compiled database, family page 14292, read 23 Dec 2026; no original register viewed.","warmingEvidenceNeeded":"His own Dutch Jewry page; Amsterdam Ashkenazi circumcision and marriage registers.","updatedAt":"2026-12-24T05:00:07.076Z"},{"id":"A-145","ahnentafel":145,"generation":8,"relation":"Paternal 5th-great-grandmother (mother of Boas Israel Snoek)","title":"Anna Chaya Wolf Winek (lead)","status":"low_confidence","confidence":"low","childId":"A-72","parentIds":[],"summary":"Named as wife of Israel Simon Samson Snoek. Dates unknown. Dutch Jewry (Akevoth) compiled database, family page 14292, read 23 Dec 2026; no original register viewed.","warmingEvidenceNeeded":"Amsterdam Ashkenazi marriage registers.","updatedAt":"2026-12-24T05:00:07.095Z"}]};
+const byAhn = new Map(DATA.ancestors.filter(t => t.ahnentafel).map(t => [t.ahnentafel, t]));
+const byId = new Map(DATA.ancestors.map(t => [t.id, t]));
+const meta = document.getElementById('meta');
+meta.innerHTML = [
+  'Nodes: <b>' + DATA.stats.totalNodes + '</b>',
+  'Generations: <b>1–' + DATA.stats.maxGeneration + '</b>',
+  'Complete: <b>' + (DATA.stats.byStatus.complete||0) + '</b>',
+  'Partial: <b>' + (DATA.stats.byStatus.partial||0) + '</b>',
+  'Cold: <b>' + (DATA.stats.byStatus.cold||0) + '</b>',
+  'Low-conf: <b>' + (DATA.stats.byStatus.low_confidence||0) + '</b>',
+  'Updated: ' + DATA.stats.generatedAt.slice(0,10)
+].map(s => '<span>'+s+'</span>').join('');
+
+function esc(s){return String(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','"':'&quot;','>':'&gt;'}[c]));}
+
+function buildBranch(n){
+  const t = byAhn.get(n);
+  if(!t) return '';
+  const hasKids = byAhn.has(n*2) || byAhn.has(n*2+1);
+  const kidsHtml = hasKids ? '<ul class="branch" data-parent="'+t.id+'">'+buildBranch(n*2)+buildBranch(n*2+1)+'</ul>' : '';
+  const pic = (t.media && t.media.length) ? '<span class="pic-dot" title="'+t.media.length+' record image(s)">📷'+t.media.length+'</span>' : '';
+  return '<li class="node" data-id="'+t.id+'" data-gen="'+t.generation+'" data-status="'+t.status+'" data-text="'+esc((t.id+' '+t.title+' '+t.summary+' '+t.relation).toLowerCase())+'">' +
+    '<div class="row" tabindex="0" role="button" onclick="selectNode(\''+t.id+'\', this)">' +
+    '<span class="toggle '+(hasKids?'':'empty')+'" title="Toggle parents" onclick="event.stopPropagation();toggleNode(\''+t.id+'\',this)">'+(hasKids?'▾':'·')+'</span>' +
+    '<span class="ahn">'+t.id+'</span>' +
+    '<span class="title">'+esc(t.title)+'</span>' + pic +
+    '<span class="badge st-'+t.status+'">'+t.status+'</span>' +
+    '<span class="confidence" style="color:var(--muted);font-size:11px">G'+t.generation+' · '+t.confidence+'</span>' +
+    '</div>' + kidsHtml + '</li>';
+}
+document.getElementById('tree').innerHTML = '<ul class="branch root">'+buildBranch(1)+'</ul>';
+
+function toggleNode(id, el){
+  const ul = document.querySelector('ul[data-parent="'+id+'"]');
+  if(!ul) return;
+  ul.classList.toggle('hidden');
+  if(el) el.textContent = ul.classList.contains('hidden') ? '▸' : '▾';
+}
+function revealAndSelect(id){
+  const li = document.querySelector('li.node[data-id="'+id+'"]');
+  if(!li) return;
+  for(let ul=li.parentElement; ul && ul.dataset && ul.dataset.parent; ul=ul.parentElement.parentElement){
+    if(ul.classList.contains('hidden')) toggleNode(ul.dataset.parent, ul.parentElement.querySelector(':scope > .row > .toggle'));
+  }
+  const row = li.querySelector(':scope > .row');
+  selectNode(id, row);
+  row.scrollIntoView({block:'center', inline:'center', behavior:'smooth'});
+}
+function expandAll(open){
+  document.querySelectorAll('ul.branch[data-parent]').forEach(ul=>{
+    const li = ul.closest('li.node');
+    const hide = !open && Number(li.dataset.gen) >= 4;
+    ul.classList.toggle('hidden', hide);
+    const tg = li.querySelector(':scope > .row > .toggle');
+    if(tg && tg.textContent !== '·') tg.textContent = hide ? '▸' : '▾';
+  });
+}
+function openLightbox(src, cap){
+  document.getElementById('lb-img').src = src;
+  document.getElementById('lb-cap').textContent = cap || '';
+  document.getElementById('lightbox').hidden = false;
+}
+function relLink(id){
+  const r = byId.get(id);
+  if(!r) return esc(id);
+  return '<a class="rel-link" onclick="revealAndSelect(\''+id+'\')">'+esc(id+' — '+r.title)+'</a>';
+}
+function selectNode(id, rowEl){
+  document.querySelectorAll('.row.active').forEach(r=>r.classList.remove('active'));
+  if(rowEl) rowEl.classList.add('active');
+  const t = byId.get(id);
+  const d = document.getElementById('detail');
+  const child = t.childId ? relLink(t.childId) : 'None (proband)';
+  const parents = t.parentIds.length ? t.parentIds.map(relLink).join('<br>') : 'None recorded';
+  const mediaHtml = (t.media && t.media.length)
+    ? '<div class="sec"><h3>Records &amp; Images ('+t.media.length+')</h3><div class="gallery">' +
+      t.media.map(m => '<figure onclick="openLightbox(\''+esc(m.src).replace(/'/g,"\\'")+'\',\''+esc(m.caption).replace(/'/g,"\\'")+'\')"><img loading="lazy" src="'+esc(m.src)+'" alt="'+esc(m.caption)+'" /><figcaption>'+esc(m.caption)+'</figcaption></figure>').join('') +
+      '</div></div>'
+    : '';
+  const notesHtml = (t.notes && t.notes.length)
+    ? '<div class="sec"><h3>Notes ('+t.notes.length+')</h3>' + t.notes.map(n => '<div class="note"><div class="nh">'+esc(n.at.slice(0,19).replace('T',' '))+' · <b>'+esc(n.from)+'</b> · ['+esc(n.kind)+']</div>'+esc(n.body)+'</div>').join('') + '</div>'
+    : '';
+  d.hidden = false;
+  d.scrollTop = 0;
+  d.innerHTML = '<button id="close" onclick="closeDetail()" aria-label="Close details">×</button>' +
+    '<h2 style="margin:0 0 6px;font-size:17px">'+esc(t.id+': '+t.title)+'</h2>' +
+    '<div class="meta"><span>Gen '+t.generation+'</span><span>'+esc(t.relation)+'</span><span class="badge st-'+t.status+'">'+t.status+'</span><span>confidence: <b>'+t.confidence+'</b></span></div>' +
+    '<div class="sec"><h3>Relationships</h3><div class="box"><b>Child:</b> '+child+'<br><b>Parents:</b><br>'+parents+'</div></div>' +
+    '<div class="sec"><h3>Summary</h3><div class="box">'+esc(t.summary||'—')+'</div></div>' +
+    (t.warmingEvidenceNeeded ? '<div class="sec"><h3>Evidence Needed for Future Research</h3><div class="box">'+esc(t.warmingEvidenceNeeded)+'</div></div>' : '') +
+    mediaHtml + notesHtml;
+}
+function applyFilter(){
+  const q = document.getElementById('q').value.trim().toLowerCase();
+  const st = document.getElementById('st').value;
+  const results = [];
+  document.querySelectorAll('li.node').forEach(li=>{
+    const ok = (!q || li.dataset.text.includes(q)) && (!st || li.dataset.status === st);
+    if(ok) results.push(li);
+    li.querySelector(':scope > .row').style.opacity = ok ? '1' : '0.22';
+  });
+  document.getElementById('matches').textContent = (q || st) ? results.length+' matches' : '';
+  if(q || st){
+    const first = results[0];
+    if(!first) return;
+    for(let ul=first.parentElement; ul && ul.dataset && ul.dataset.parent; ul=ul.parentElement.parentElement){
+      if(ul.classList.contains('hidden')) toggleNode(ul.dataset.parent, ul.parentElement.querySelector(':scope > .row > .toggle'));
+    }
+    first.querySelector('.row').scrollIntoView({block:'center', inline:'center'});
+  } else tree.scrollTo(0,0);
+}
+document.getElementById('q').addEventListener('input', applyFilter);
+document.getElementById('st').addEventListener('change', applyFilter);
+
+const tree = document.getElementById('tree'), root = tree.firstElementChild;
+const detail = document.getElementById('detail'), view = document.getElementById('view');
+let scale = 1;
+function setScale(v){
+  scale = Math.min(1.75, Math.max(.35, v));
+  root.style.zoom = scale;
+  document.getElementById('scale').textContent = Math.round(scale*100)+'%';
+}
+function fit(fullWidth=false){
+  const w = root.getBoundingClientRect().width / scale;
+  setScale(Math.max(fullWidth ? .35 : .68, Math.min(1, (tree.clientWidth-50)/w)));
+  tree.scrollTo(0,0);
+}
+function zoomBy(f){
+  const old = scale;
+  setScale(scale*f);
+  tree.scrollTo(tree.scrollLeft*scale/old, tree.scrollTop*scale/old);
+}
+function closeDetail(){
+  detail.hidden = true;
+  tree.querySelector('.active')?.classList.remove('active');
+}
+view.onchange = () => {
+  const g = view.value === 'graph';
+  tree.classList.toggle('graph', g);
+  document.getElementById('zoom').classList.toggle('hidden', !g);
+  if(g) fit(); else setScale(1);
+  (tree.querySelector('.active') || root.querySelector('.row')).scrollIntoView({block:'nearest', inline:'nearest'});
+};
+document.addEventListener('keydown', e => {
+  if(e.key === 'Escape'){
+    if(!document.getElementById('lightbox').hidden) document.getElementById('lightbox').hidden = true;
+    else closeDetail();
+  }
+  if(e.target.matches('.row') && ['Enter',' '].includes(e.key)){ e.preventDefault(); e.target.click(); }
+});
+let drag;
+tree.addEventListener('pointerdown', e => {
+  if(view.value !== 'graph' || e.pointerType !== 'mouse' || e.button !== 0) return;
+  if(e.target.closest('button, .toggle, a, input, select')) return;
+  drag = { x:e.clientX, y:e.clientY, left:tree.scrollLeft, top:tree.scrollTop };
+  e.preventDefault();
+});
+window.addEventListener('pointermove', e => {
+  if(!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  if(!tree.hasPointerCapture(e.pointerId)){
+    if(Math.hypot(dx, dy) < 5) return;
+    tree.setPointerCapture(e.pointerId);
+    tree.classList.add('dragging');
+  }
+  tree.scrollTo(drag.left - dx, drag.top - dy);
+});
+for(const ev of ['pointerup','pointercancel','blur']) window.addEventListener(ev, () => { drag = null; tree.classList.remove('dragging'); });
+fit();
+</script>
+</body>
+</html>
