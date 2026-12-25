@@ -33,6 +33,27 @@ developer under Settings, General, VPN & Device Management.
 Run `xcodegen` again whenever `project.yml` changes or files are added to
 `App/`. Changes inside `../looper` and `../shared` only need a rebuild.
 
+## Installing without a cable (TestFlight)
+
+This needs the paid developer account.
+
+1. At appstoreconnect.apple.com, My Apps, add a new iOS app with the bundle
+   identifier from Signing & Capabilities (register the identifier first if
+   it is not offered).
+2. In Xcode choose "Any iOS Device (arm64)" as the destination, then
+   Product, Archive.
+3. In the window that opens: Distribute App, TestFlight Internal Only.
+4. In App Store Connect, TestFlight, make an internal testing group with
+   yourself in it. The build appears after 10 to 30 minutes of processing.
+5. Install it from the TestFlight app on the phone.
+
+For each new build, raise `CURRENT_PROJECT_VERSION` in `project.yml` (1, 2,
+3…), run `xcodegen`, and archive again: App Store Connect refuses a build
+number it has already seen.
+
+The icon in `App/Assets.xcassets` is a placeholder: one 1024 × 1024 image,
+from which Xcode makes every size.
+
 ## What the native part does
 
 - `AudioSession.swift` asks for a play-and-record audio session, and
