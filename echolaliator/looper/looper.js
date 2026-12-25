@@ -10,7 +10,7 @@ import { makePhrase, pitchColor, resetIds, claim } from '../shared/phrase.js';
 import { noteName, NOTE_NAMES } from '../analysis.js';
 import * as G from './pattern.js';
 import { createFx } from './fx.js';
-import { createOrbit, KINDS } from './orbit.js';
+import { createOrbit } from './orbit.js';
 
 const $ = (id) => document.getElementById(id);
 // An old copy of the page with this newer script (see the note in index.html): load the page again, once.
@@ -52,7 +52,7 @@ const DEFAULTS = { bpm: 100, density: 2, dynamics: 2, swing: 0, evolve: 2, event
 const chordable = (c) => !!c.held && c.held.dur >= 0.2 && c.held.solid >= 0.7 && c.held.wobble <= 0.6;
 // The bank on the front panel (orbit.js). A test has nothing to watch, so nothing moves there.
 const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
-const orbit = createOrbit($('orbit'), { chordable, still: () => !!window.LOOPER_HARNESS || calm.matches });
+const orbit = createOrbit($('orbit'), { colour: pitchColor, still: () => !!window.LOOPER_HARNESS || calm.matches });
 // Settings are not kept: every visit starts from the defaults.
 const S = { ...DEFAULTS };
 try { localStorage.removeItem('echolaliator-looper-v1'); } catch {} // what earlier versions saved
@@ -836,7 +836,7 @@ function sound(t, cell, when, n) {
   if (t.drum) {
     const c = cell.cut || (cell.v < 0.5 && t.sounds.length > 1 ? t.sounds[1 + ((n % steps) % (t.sounds.length - 1))] : t.sounds[0]), rate = 2 ** ((t.shift + (cell.up || 0)) / 12); // quiet hits use the other pieces
     const max = t.id === 'hat' ? 0.16 : t.id === 'kick' ? 0.45 : 0.4; // long enough to take in what follows the attack
-    seen(t, c, when, 0.1, t.shift + (cell.up || 0), echo, verb, thick || F.drive, true);
+    seen(t, c, when, 0.1);
     const side = PAN[t.id] ? PAN[t.id] * (cell.v < 0.5 && t.id === 'hat' ? -1 : 1) : 0; // the hat's quiet hits answer from the other side
     io.play({ ...route, ...(side ? { pan: { at: side } } : null), buffer: c.phrase.buffer, when, offset: c.t, dur: Math.min((c.phrase.duration - c.t) / rate, max, room), gain: (c.punch || c.gain) * cell.v ** 1.6 * (t.id === 'hat' ? 0.5 : 1) * level * (side ? PANNED : 1), rate, decay: true });
     return;
@@ -847,7 +847,7 @@ function sound(t, cell, when, n) {
     const c = cell.cut || t.sounds[0], own = c.pitch != null ? c.pitch : keyMidi(60), k = cell.degs.length;
     const semis = cell.degs.map((d) => keyMidi(own) + G.degToSemis(scale(), d));
     const lift = 12 * Math.round((own - semis.reduce((a, b) => a + b, 0) / k) / 12);
-    seen(t, c, when, Math.min(Math.max(cell.len * sd, 0.5), room), 0, echo, verb, thick || F.drive);
+    seen(t, c, when, Math.min(Math.max(cell.len * sd, 0.5), room));
     const from = c.held.t - c.t > 0.4 ? c.held.t - 0.3 : c.t, end = c.held.t + c.held.dur + 0.6; // from its own attack, ringing on after the held note
     semis.forEach((x, i) => {
       let target = x + lift;
@@ -896,7 +896,7 @@ function sound(t, cell, when, n) {
     const from = c.t, end = c.phrase.duration, want = cell.len * sd * (cell.len >= 2 ? 1.7 : 1.25);
     const long = held && want > (end - from) / rate; // longer than the recording goes on: go round its held part
     const len = long ? Math.min(cell.len * sd, room) : Math.min((end - from) / rate, want, room);
-    seen(t, c, when, Math.min(len, cell.len * sd * 1.25), Math.round(target - own), echo, verb, thick || F.drive);
+    seen(t, c, when, Math.min(len, cell.len * sd * 1.25));
     io.play({
       ...route, ...(F.shape ? shaped(t.id, len, cell.v, n) : null), ...(long ? { ...sustain(c), offset: 0 } : { buffer: c.phrase.buffer, offset: from }), when, rate,
       dur: len,
@@ -906,14 +906,14 @@ function sound(t, cell, when, n) {
     });
   });
 }
-// For the picture of the bank on the front panel: this slice is about to sound, like this.
-function seen(t, cut, when, dur, shift, echo, verb, thick, drum = false) {
-  if (!HARNESS) orbit.note({ cut, track: t && t.id, when, dur, shift, echo: echo >= 0.2, verb: verb > 0, thick: !!thick, drum });
+// For the picture of the bank on the front panel: this piece is about to sound.
+function seen(t, cut, when, dur) {
+  if (!HARNESS) orbit.note({ cut, when, dur });
 }
 // One piece of a recording played by an event (the sample event), forwards or backwards.
 function shot(sh, when) {
   const p = sh.p, sd = stepDur(), rate = sh.rate || 1, dur = sh.dur ?? sh.len * sd;
-  for (const c of p.cuts) if (c.t < sh.at + dur * rate && c.t + c.dur > sh.at) seen(null, c, when + (sh.delay || 0) * sd, dur, Math.round(12 * Math.log2(rate)), 0, 0, false);
+  for (const c of p.cuts) if (c.t < sh.at + dur * rate && c.t + c.dur > sh.at) seen(null, c, when + (sh.delay || 0) * sd, dur);
   let buffer = p.buffer, offset = sh.at;
   if (sh.rev) {
     if (!p.rev) { p.rev = io.ctx.createBuffer(1, p.buffer.length, io.sr); p.rev.copyToChannel(Float32Array.from(p.buffer.getChannelData(0)).reverse(), 0); }
@@ -1387,45 +1387,21 @@ function renderPanel(open) {
   show('next', next === now ? '' : next, (v) => { for (const b of $('events').children) b.classList.toggle('next', b.dataset.id === v); });
   cls($('style'), 'next', playing && !!nextStyle && blink(pos, nextLoop()));
 }
-// The bank round the play button, the lane above it, and the rows under it that say what is in the
-// bank and which part is playing.
-let told = null; // what a tapped slice is, shown for a moment where the bank's count goes
+// The bank round the play button (orbit.js), and the tip that is there until it has a sound in it.
 function renderOrbit(open) {
   const t = io.ctx ? io.ctx.currentTime - (io.ctx.outputLatency || 0) : 0;
-  const used = new Set(TRACKS.flatMap((x) => (live(x) ? x.sounds : [])));
+  const used = new Set(TRACKS.flatMap((x) => (live(x) ? x.sounds.map((c) => c.phrase) : [])));
   orbit.draw({ bank, used, t, open, hot: !!seg && seg.active, level: Math.max(0, Math.min(1, (levelDb + 62) / 50)), aud: heard && { p: heard.p, t: io.ctx.currentTime - heard.t0 } });
-  const some = bank.length > 0;
-  show('intro', !some, (v) => { $('intro').hidden = !v; $('bankInfo').hidden = $('bandRow').hidden = $('outRow').hidden = v; });
-  if (!some) return;
-  const cuts = pool(), busy = orbit.caption() || (told && performance.now() < told.until ? told.text : '');
-  show('bankLine', busy || `Bank · ${cuts.length} slice${cuts.length === 1 ? '' : 's'} from ${bank.length} recording${bank.length === 1 ? '' : 's'}`, (v) => { $('bankLine').textContent = v; });
-  cls($('bankLine'), 'busy', !!busy);
-  show('legend', KINDS.map((k) => cuts.filter((c) => orbit.kind(c) === k.id).length).join(), (v) => {
-    const n = v.split(',');
-    $('legend').replaceChildren(...KINDS.map((k, i) => { const s = el('span'), b = el('b', 'k-' + k.id, '● '); s.append(b, `${k.many} ${n[i]}`); return s; }));
-  });
-  for (const x of TRACKS) {
-    const b = $('part-' + x.id), main = x.sounds[0];
-    show(b.id + '.colour', main && enabled(x) ? KINDS.find((k) => k.id === orbit.kind(main)).color : '', (v) => { b.firstChild.style.background = v; });
-    cls(b, 'off', !enabled(x) || x.mute || !main);
-    cls(b, 'lit', playing && orbit.partLit(x.id, t));
-    show(b.id + '.pressed', enabled(x) && !x.mute, (v) => b.setAttribute('aria-pressed', v));
-  }
+  show('intro', !bank.length, (v) => { $('intro').hidden = !v; $('outBars').hidden = v; });
 }
 // A part switched off or on: from its row on the grid, or its dot on the front panel.
 function togglePart(t) {
   if (t.drum) t.mute = !t.mute; else { S[t.id] = !S[t.id]; renderControls(); }
 }
-// A tap on the bank: the slice under it is heard by itself, and said what it is.
+// A tap on a ring: that recording is heard by itself (a tap anywhere stops it: see hush).
 function tapOrbit(e) {
-  const r = $('orbit').getBoundingClientRect(), c = orbit.at(e.clientX - r.left, e.clientY - r.top);
-  if (!c) return;
-  io.ensure();
-  const p = c.phrase, when = io.ctx.currentTime + 0.02, dur = Math.min(p.duration - c.t, Math.max(c.dur, 0.25)), by = TRACKS.filter((x) => x.sounds.includes(c));
-  io.play({ buffer: p.buffer, when, offset: c.t, dur, gain: c.gain * 0.8 });
-  orbit.note({ cut: c, when, dur, shift: 0 });
-  orbit.pick(c);
-  told = { until: performance.now() + 2600, text: `Sound ${p.id}, slice ${p.cuts.indexOf(c) + 1} · ${KINDS.find((k) => k.id === orbit.kind(c)).one}${by.length ? ' · ' + by.map((x) => x.name.toLowerCase()).join(', ') : ''}` };
+  const r = $('orbit').getBoundingClientRect(), p = orbit.at(e.clientX - r.left, e.clientY - r.top);
+  if (p && stopped !== p) audition(p);
 }
 // Change everything but the sounds and the settings: new chords, a new sound
 // and a new pattern for every part, and whatever it happens to be doing.
@@ -1490,14 +1466,6 @@ function buildUI() {
     b.dataset.id = e.id;
     b.title = e.what;
     b.onclick = () => { if (!bank.length || !playing) return; planned = null; const no = e.run(true); if (no) say(no); };
-    return b;
-  }));
-  $('band').replaceChildren(...TRACKS.map((t) => {
-    const b = el('button', 'part');
-    b.id = 'part-' + t.id;
-    b.append(el('i'), el('span', '', t.name));
-    b.title = `${t.name}: tap to switch it off or on`;
-    b.onclick = () => togglePart(t);
     return b;
   }));
   $('orbit').addEventListener('pointerdown', tapOrbit);
