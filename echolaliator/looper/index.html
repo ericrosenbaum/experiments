@@ -11,25 +11,41 @@
 </head>
 <body>
 <main class="panel idle" id="panel">
-  <div class="tops">
+  <div class="stage">
+    <canvas id="orbit" role="img" aria-label="The bank: every slice of every recording, as a dot round the play button"></canvas>
+    <span class="tag in">In</span>
+    <button id="rec" class="pad rec" aria-pressed="false"><i class="led"></i><span>Record</span></button>
     <button id="shuffle" class="round" aria-label="Shuffle everything" title="New chords, new sounds and new patterns for every part" disabled>
       <svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3.5"/><g fill="currentColor" stroke="none"><circle cx="8.2" cy="8.2" r="1.5"/><circle cx="15.8" cy="8.2" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="8.2" cy="15.8" r="1.5"/><circle cx="15.8" cy="15.8" r="1.5"/></g></svg>
     </button>
     <button id="play" class="jump" data-state="off" aria-label="Play" disabled>
-      <svg aria-hidden="true" viewBox="0 0 216 216"><circle class="track" cx="108" cy="108" r="102"/><circle id="micRing" class="ring" cx="108" cy="108" r="102" stroke-dasharray="0 641" transform="rotate(-90 108 108)"/><circle class="face" cx="108" cy="108" r="88"/><path class="go" d="M90 72 L150 108 L90 144 Z"/><path class="halt" d="M82 74 h20 v68 h-20 Z M114 74 h20 v68 h-20 Z"/></svg>
+      <svg aria-hidden="true" viewBox="0 0 216 216"><circle class="track" cx="108" cy="108" r="102"/><circle id="loopRing" class="loop" cx="108" cy="108" r="102" stroke-dasharray="0 641" transform="rotate(-90 108 108)"/><circle id="micRing" class="ring" cx="108" cy="108" r="102" stroke-dasharray="0 641" transform="rotate(-90 108 108)"/><circle class="face" cx="108" cy="108" r="88"/><path class="go" d="M90 72 L150 108 L90 144 Z"/><path class="halt" d="M82 74 h20 v68 h-20 Z M114 74 h20 v68 h-20 Z"/></svg>
     </button>
     <button id="reset" class="round" aria-label="Start again" title="Throw away every sound, put the settings back, and record a first sound">
       <svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5"/><path d="M4.5 4.5v4.2h4.2"/></svg>
     </button>
   </div>
 
-  <canvas id="outBars" class="bars" role="img" aria-label="How loud the loop is"></canvas>
-  <p id="hint" class="hint" aria-live="polite"></p>
-
-  <div class="pads">
-    <button id="rec" class="pad rec" aria-pressed="false"><i class="led"></i><span>Record</span></button>
-    <div id="events" class="modes" role="group" aria-label="What it is playing. Tap one to switch to it now."></div>
+  <div id="intro" class="intro">
+    <h2>Make a few different sounds</h2>
+    <p class="tries"><span><b class="k-hit">●</b> clap</span><span><b class="k-low">●</b> hum low</span><span><b class="k-held">●</b> hold a note</span><span><b class="k-note">●</b> sing</span></p>
+    <p id="hint" class="small" aria-live="polite">Each one becomes part of the band.</p>
   </div>
+
+  <div id="bankInfo" class="bankinfo" hidden>
+    <p id="bankLine" class="tag" aria-live="polite"></p>
+    <p id="legend" class="legend"></p>
+  </div>
+  <div id="bandRow" class="row" hidden>
+    <span class="tag">Band</span>
+    <div id="band" class="band" role="group" aria-label="The band: the six parts. Tap one to switch it off or on."></div>
+  </div>
+  <div id="outRow" class="row" hidden>
+    <span class="tag">Out</span>
+    <canvas id="outBars" class="bars" role="img" aria-label="How loud the loop is"></canvas>
+  </div>
+
+  <div id="events" class="modes" role="group" aria-label="What it is playing. Tap one to switch to it now."></div>
 
   <div class="foot">
     <button id="style" class="pad style" aria-label="Musical style. Tap for the next one." title="The musical style: tap for the next one"><i class="led"></i><span id="styleName">Electro</span><b aria-hidden="true">›</b></button>
@@ -41,7 +57,7 @@
 
 <div id="start" class="start">
   <button id="startBtn">Tap to start</button>
-  <p id="startMsg">It listens straight away. Make a few sounds and they become the band.</p>
+  <p id="startMsg">It listens straight away. Make a few different sounds and they become the band.</p>
 </div>
 
 <div id="scrim" class="scrim" hidden></div>
@@ -122,7 +138,7 @@
 // The page, its scripts and its styles are published together but cached one by one, so after an
 // update a browser can hold a new page with an old script, and nothing works. Fetch every file
 // afresh before starting, then load the styles again.
-const files = ['looper.js', 'pattern.js', 'fx.js', 'looper.css', '../shared/base.css', '../shared/audio-io.js', '../shared/segmenter.js', '../shared/phrase.js', '../shared/tap-worklet.js', '../analysis.js'];
+const files = ['looper.js', 'orbit.js', 'pattern.js', 'fx.js', 'looper.css', '../shared/base.css', '../shared/audio-io.js', '../shared/segmenter.js', '../shared/phrase.js', '../shared/tap-worklet.js', '../analysis.js'];
 await Promise.all(files.map((f) => fetch(f, { cache: 'reload' }).catch(() => {})));
 for (const link of document.querySelectorAll('link[rel=stylesheet][href$=".css"]')) link.href = link.getAttribute('href');
 import('./looper.js');

@@ -84,44 +84,73 @@ main { max-width: 760px; margin: 0 auto; padding: 12px 12px calc(40px + env(safe
 .strip .meter { flex-basis: 90px; }
 #modeHint { margin: 6px 0 0; }
 
-/* ---------- the front panel: play, the loop's level, nine pads, the switch ---------- */
-main.panel { max-width: 440px; min-height: 100dvh; padding: 18px 20px calc(16px + env(safe-area-inset-bottom)); gap: 14px; }
+/* ---------- the front panel: what it hears, the bank round the play button, the band, what comes out, nine pads ---------- */
+main.panel { max-width: 440px; min-height: 100dvh; padding: 14px 20px calc(12px + env(safe-area-inset-bottom)); gap: 10px; }
 .icon { width: 48px; padding: 0; display: flex; align-items: center; justify-content: center; border-radius: 12px; }
 .icon .knob { fill: var(--panel); }
-.tops { display: flex; align-items: center; justify-content: center; gap: 22px; }
-.round { width: 58px; height: 58px; min-height: 0; padding: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: var(--dim); flex-shrink: 0; }
+.tag { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: 0.07em; text-transform: uppercase; color: var(--dim); }
+/* The lane (what it hears) and the ring (the bank) are one canvas, with the buttons laid over it: see orbit.js.
+   The ring gives way on a short screen so that everything still fits. */
+.stage { --ring: clamp(236px, min(100dvh - 440px, 100vw - 40px), 380px); position: relative; height: calc(var(--ring) + 52px); flex-shrink: 0; }
+#orbit { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: manipulation; }
+.stage .in { position: absolute; left: 0; top: 0; line-height: 44px; }
+.stage .pad.rec { position: absolute; left: 40px; top: 0; width: 100px; }
+.round { width: 48px; height: 48px; min-height: 0; padding: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: var(--dim); }
 .round:disabled { opacity: 0.4; }
-.jump { position: relative; width: 148px; height: 148px; min-height: 0; padding: 0; border: 0; border-radius: 50%; background: none; flex-shrink: 0; }
+.stage .round { position: absolute; top: 52px; }
+#shuffle { left: 0; }
+#reset { right: 0; }
+.jump { position: absolute; left: 50%; top: calc(52px + var(--ring) / 2); width: calc(var(--ring) * 0.47); height: calc(var(--ring) * 0.47); transform: translate(-50%, -50%); min-height: 0; padding: 0; border: 0; border-radius: 50%; background: none; }
 .jump svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .jump .track { fill: none; stroke: var(--well); stroke-width: 10; }
 .jump .ring { fill: none; stroke: var(--danger); stroke-width: 10; stroke-linecap: round; }
+.jump .loop { fill: none; stroke: var(--accent); stroke-width: 4; stroke-linecap: round; }
 .jump .face { fill: var(--panel); stroke: var(--line2); }
 .jump.rec .face { stroke: var(--danger); }
-.jump:not(.rec) .ring { display: none; }
+.jump:not(.rec) .ring, .jump.rec .loop, .jump[data-state=off] .loop { display: none; }
 .jump .go, .jump .halt { fill: var(--text); }
 .jump[data-state=on] .go, .jump[data-state=off] .halt { display: none; }
 .jump:disabled { opacity: 1; }
 .jump:disabled .go { fill: var(--line2); }
-.bars { display: block; width: 100%; height: 36px; flex-shrink: 0; }
-.hint { margin: -8px 0 0; min-height: 20px; text-align: center; font-size: 15px; color: var(--dim); }
-.hint:empty { display: none; }
-.pads { display: flex; flex-direction: column; gap: 8px; }
-.modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.pad { position: relative; min-height: 52px; padding: 0 12px 0 34px; border-radius: 12px; text-align: left; font-size: 16px; }
-.pad .led { position: absolute; left: 13px; top: 50%; width: 10px; height: 10px; margin-top: -5px; border-radius: 50%; background: var(--well); box-shadow: inset 0 0 0 1px var(--line2); }
+/* before the first sound: a tip, and something to try for each kind of sound */
+.intro { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; padding: 2px 0 6px; }
+.intro h2 { font-size: 24px; line-height: 1.15; letter-spacing: -0.01em; }
+.intro p { margin: 0; }
+.tries { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; font-size: 13px; white-space: nowrap; }
+.tries span { padding: 5px 10px; border: 1px solid var(--line2); border-radius: 16px; }
+.k-hit { color: #FF7EB6; } .k-low { color: #5EA8FF; } .k-held { color: #4FD6C8; } .k-note { color: #B6E35C; }
+.bankinfo { display: flex; flex-direction: column; gap: 4px; margin-top: -4px; }
+.bankinfo .tag { text-align: center; min-height: 16px; }
+.bankinfo .tag.busy { color: var(--accent); }
+.legend { margin: 0; display: flex; justify-content: space-between; gap: 6px; font-size: 12px; color: var(--dim); white-space: nowrap; }
+.row { display: flex; align-items: center; gap: 10px; }
+.row .tag { width: 34px; flex-shrink: 0; }
+.band { flex: 1; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; }
+.part { min-height: 44px; padding: 5px 0 4px; border: 0; border-radius: 10px; background: none; display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 11px; color: var(--dim); }
+.part i { width: 12px; height: 12px; border-radius: 50%; background: var(--line2); transition: transform 0.06s; }
+.part.lit { background: var(--well); color: var(--text); }
+.part.lit i { transform: scale(1.5); }
+.part.off { opacity: 0.4; }
+.part.off span { text-decoration: line-through; }
+.bars { display: block; flex: 1; min-width: 0; height: 28px; }
+.modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.pad { position: relative; min-height: 44px; padding: 0 4px 0 24px; border-radius: 12px; text-align: left; font-size: 13px; white-space: nowrap; }
+.pad .led { position: absolute; left: 10px; top: 50%; width: 8px; height: 8px; margin-top: -4px; border-radius: 50%; background: var(--well); box-shadow: inset 0 0 0 1px var(--line2); }
 .pad.on { border-color: var(--accent); background: #2B2718; }
 .pad.on .led { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
 .pad.next .led { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
-.pad.wide { grid-column: span 2; }
-.pad.style { flex: 1; display: flex; align-items: center; }
-.pad.style b { margin-left: auto; color: var(--dim); font-size: 20px; font-weight: 400; }
-.pad.rec { min-height: 84px; margin-bottom: 10px; font-size: 18px; font-weight: 600; }
+.pad.style { flex: 1; display: flex; align-items: center; min-height: 48px; padding-left: 34px; font-size: 16px; }
+.pad.style .led { left: 13px; width: 10px; height: 10px; margin-top: -5px; }
+.pad.style b { margin-left: auto; padding-right: 6px; color: var(--dim); font-size: 20px; font-weight: 400; }
+.pad.rec { padding-left: 30px; font-size: 15px; font-weight: 600; }
+.pad.rec .led { left: 12px; }
 .pad.rec.on { border-color: var(--danger); background: #33201D; }
 .pad.rec.on .led { background: var(--danger); box-shadow: 0 0 8px var(--danger); }
 .pad.rec.next .led { background: var(--danger); box-shadow: 0 0 8px var(--danger); }
 .pad.rec.hot { background: var(--danger); border-color: var(--danger); color: #2A0A05; }
 .pad.rec.hot .led { background: #2A0A05; box-shadow: none; }
 .panel.idle .modes .pad { opacity: 0.45; }
+@media (prefers-reduced-motion: reduce) { .part i { transition: none; } }
 .foot { display: flex; gap: 8px; margin-top: auto; }
 .foot .spacer { flex: 1; }
 .start { position: fixed; inset: 0; z-index: 30; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 24px; background: var(--bg); }

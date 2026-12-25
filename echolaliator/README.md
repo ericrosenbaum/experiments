@@ -68,6 +68,7 @@ Both are built from the pieces in `shared/` plus `analysis.js`.
 | `chat/pulse.js` | finding a beat in your onsets (`fitGrid`, `Pulse`) and measuring the round trip (`findLag`) |
 | `looper/pattern.js` | pattern generators: drums, bass, chords, melodies, sung tunes laid on the grid, fills and solos |
 | `looper/looper.js` | casting sounds to parts, the scheduler, changes over time, events, the bank and the grid |
+| `looper/orbit.js` | the front panel's picture: what the microphone hears, a new recording being cut into slices and sorted by kind, and the bank as a dot for every slice round the play button, lit as each one sounds |
 
 **Answering on the beat (chat).** Microphone chunks carry audio-clock times, so
 your onsets and its playback are on one timeline. They are offset by the round
