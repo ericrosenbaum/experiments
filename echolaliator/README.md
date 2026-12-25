@@ -230,8 +230,10 @@ leaves by itself, and when you tap Record, which silences the loop and lets
 go when your sound ends. The ring round the play button shows the microphone
 level only while it is recording.
 
-**Keeping what it plays (looper).** "Record what it plays" in the settings
-records the output (after the limiter) to an .m4a, or a .webm where the
+**Keeping what it plays (looper).** "Record what it plays and hears" in the
+settings records the output (after the limiter), and the microphone for as
+long as it is taking a sample (the first sound, Record, a gap), so the file
+holds each sound going in and what became of it, to an .m4a, or a .webm where the
 browser cannot make one; Save hands it to the share sheet or downloads it.
 
 **Headphones (looper).** On iOS, out of the loudspeaker, the microphone has

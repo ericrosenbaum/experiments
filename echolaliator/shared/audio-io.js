@@ -99,6 +99,7 @@ export function createAudioIO({ headphones = false, onChunk, ctx: given = null }
       }
       stream.source = ctx.createMediaStreamSource(stream);
       stream.source.connect(micNode);
+      if (tape) stream.source.connect(tape.mic);
       micStream = stream;
       io.micOpen = true;
       if (ctx.state !== 'running') await ctx.resume().catch(() => {}); // opening the microphone can interrupt it on iOS
@@ -118,6 +119,8 @@ export function createAudioIO({ headphones = false, onChunk, ctx: given = null }
 
   // Record what comes out (after the limiter) to a compressed file: AAC in an .m4a where the
   // browser can (Safari, and so every browser on iOS), otherwise Opus in a .webm.
+  // The microphone can be let into the file too (io.tapeMic), so that it holds what went in as
+  // well as what came out. It has a limiter of its own, and is never heard.
   io.startRecording = () => {
     io.ensure();
     if (tape || typeof MediaRecorder === 'undefined') return false;
@@ -126,16 +129,29 @@ export function createAudioIO({ headphones = false, onChunk, ctx: given = null }
     let rec;
     try { rec = new MediaRecorder(node.stream, { ...(type ? { mimeType: type } : {}), audioBitsPerSecond: 192000 }); } catch { return false; }
     limiter.connect(node);
+    const mic = io.ctx.createGain(), hold = io.ctx.createDynamicsCompressor();
+    mic.gain.value = 0;
+    Object.assign(hold.threshold, { value: -10 });
+    Object.assign(hold.ratio, { value: 12 });
+    Object.assign(hold.attack, { value: 0.002 });
+    mic.connect(hold).connect(node);
+    if (micStream) micStream.source.connect(mic);
     rec.ondataavailable = (e) => { if (e.data && e.data.size) parts.push(e.data); };
     rec.start(1000);
-    tape = { node, rec, parts, type: rec.mimeType || type };
+    tape = { node, rec, parts, mic, hold, on: false, type: rec.mimeType || type };
     return true;
+  };
+  // Let the microphone into the recording, or shut it out again. Raw, it is quieter than the loop made from it.
+  io.tapeMic = (on) => {
+    if (!tape || tape.on === !!on) return;
+    tape.on = !!on;
+    tape.mic.gain.setTargetAtTime(on ? 1.8 : 0, io.ctx.currentTime, 0.015);
   };
   io.stopRecording = () => new Promise((done) => {
     if (!tape) return done(null);
-    const { node, rec, parts, type } = tape;
+    const { node, rec, parts, type, mic, hold } = tape;
     rec.onstop = () => {
-      try { limiter.disconnect(node); } catch {}
+      try { limiter.disconnect(node); mic.disconnect(); hold.disconnect(); if (micStream) micStream.source.disconnect(mic); } catch {}
       tape = null;
       const mime = (type || 'audio/webm').split(';')[0];
       done({ blob: new Blob(parts, { type: mime }), ext: mime.includes('mp4') ? 'm4a' : mime.includes('ogg') ? 'ogg' : 'webm' });

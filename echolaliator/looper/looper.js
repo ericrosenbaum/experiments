@@ -967,6 +967,7 @@ const openAt = (t) => (manual ? t >= manual.t0 : !bank.length || (playing && !!h
 function onChunk(chunk, t) {
   levelDb = rmsDb(chunk);
   const open = openAt(t);
+  if (io.tapeMic) io.tapeMic(open || seg.active); // a recording of what it plays also holds what it is given to play with
   if (seg.active) lowest = Math.min(lowest, levelDb);
   else if (open) { // follow the room: down quickly, up slowly
     const d = levelDb - floorDb;
@@ -1056,7 +1057,7 @@ const clock = (secs) => `${Math.floor(secs / 60)}:${String(Math.floor(secs % 60)
 function renderTape() {
   const on = !!(tape && tape.t0);
   $('tape').setAttribute('aria-pressed', on);
-  $('tapeLabel').textContent = on ? `Stop recording · ${clock((performance.now() - tape.t0) / 1000)}` : tape ? 'Record again' : 'Record what it plays';
+  $('tapeLabel').textContent = on ? `Stop recording · ${clock((performance.now() - tape.t0) / 1000)}` : tape ? 'Record again' : 'Record what it plays and hears';
   $('tapeSave').hidden = $('tapePlay').hidden = !tape || on;
   if (tape && !on) $('tapeSave').textContent = `Save (${clock(tape.secs)}, .${tape.name.split('.').pop()})`;
   $('openSettings').classList.toggle('taping', on);
