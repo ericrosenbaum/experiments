@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Looper: end-to-end test</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 24px; max-width: 760px; }
+  pre { background: #f3f3f3; padding: 12px; overflow: auto; font-size: 12px; }
+  #app { display: none; }
+  .pass { color: #0a6b2d; } .fail { color: #a11; }
+</style>
+</head>
+<body>
+<h1>Looper: end-to-end test</h1>
+<p>A made-up recording goes in through the microphone path, a fixed sequence of events is played with a fixed seed, and the whole thing is rendered to audio without a sound card. The result is compared with <code>expected.json</code>. See <code>harness.js</code>.</p>
+<p id="verdict">Running…</p>
+<p><button id="listen" disabled>Play what it rendered</button> <button id="stop" disabled>Stop</button></p>
+<pre id="out"></pre>
+<div id="app"></div>
+<script type="module" src="harness.js"></script>
+</body>
+</html>

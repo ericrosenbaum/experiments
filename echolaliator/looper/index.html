@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Echolaliator looper</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/base.css">
+<link rel="stylesheet" href="looper.css">
+</head>
+<body>
+<main class="panel idle" id="panel">
+  <div class="tops">
+    <button id="shuffle" class="round" aria-label="Shuffle everything" title="New chords, new sounds and new patterns for every part" disabled>
+      <svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3.5"/><g fill="currentColor" stroke="none"><circle cx="8.2" cy="8.2" r="1.5"/><circle cx="15.8" cy="8.2" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="8.2" cy="15.8" r="1.5"/><circle cx="15.8" cy="15.8" r="1.5"/></g></svg>
+    </button>
+    <button id="play" class="jump" data-state="off" aria-label="Play" disabled>
+      <svg aria-hidden="true" viewBox="0 0 216 216"><circle class="track" cx="108" cy="108" r="102"/><circle id="micRing" class="ring" cx="108" cy="108" r="102" stroke-dasharray="0 641" transform="rotate(-90 108 108)"/><circle class="face" cx="108" cy="108" r="88"/><path class="go" d="M90 72 L150 108 L90 144 Z"/><path class="halt" d="M82 74 h20 v68 h-20 Z M114 74 h20 v68 h-20 Z"/></svg>
+    </button>
+    <button id="reset" class="round" aria-label="Start again" title="Throw away every sound, put the settings back, and record a first sound">
+      <svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5"/><path d="M4.5 4.5v4.2h4.2"/></svg>
+    </button>
+  </div>
+
+  <canvas id="outBars" class="bars" role="img" aria-label="How loud the loop is"></canvas>
+  <p id="hint" class="hint" aria-live="polite"></p>
+
+  <div class="pads">
+    <button id="rec" class="pad rec" aria-pressed="false"><i class="led"></i><span>Record</span></button>
+    <div id="events" class="modes" role="group" aria-label="What it is playing. Tap one to switch to it now."></div>
+  </div>
+
+  <div class="foot">
+    <button id="style" class="pad style" aria-label="Musical style. Tap for the next one." title="The musical style: tap for the next one"><i class="led"></i><span id="styleName">Electro</span><b aria-hidden="true">›</b></button>
+    <button id="openSettings" class="icon" aria-label="Settings">
+      <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/><circle class="knob" cx="9" cy="7" r="2.2"/><circle class="knob" cx="15" cy="12" r="2.2"/><circle class="knob" cx="8" cy="17" r="2.2"/></svg>
+    </button>
+  </div>
+</main>
+
+<div id="start" class="start">
+  <button id="startBtn">Tap to start</button>
+  <p id="startMsg">It listens straight away. Make a few sounds and they become the band.</p>
+</div>
+
+<div id="scrim" class="scrim" hidden></div>
+<aside id="sheet" class="sheet" aria-label="Settings" hidden>
+  <div class="sheet-head"><h2>Settings</h2>
+    <span class="sheet-tools">
+      <a class="info" href="about.html" aria-label="How it works" title="How it works"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M12 11v6"/><circle cx="12" cy="7.4" r="0.6" fill="currentColor"/></svg></a>
+      <button id="closeSettings">Done</button>
+    </span>
+  </div>
+
+  <section id="strip" class="strip" data-state="off" aria-label="Microphone">
+    <button id="mic" class="mic" aria-pressed="false"><i></i><span id="micLabel">Mic is off</span></button>
+    <div class="meter">
+      <div id="level"></div>
+    </div>
+  </section>
+  <label id="micPick" class="pick" hidden><span class="lab">Microphone</span><select id="micSelect"></select></label>
+
+  <section class="tape" aria-label="Recording of what it plays">
+    <div class="taperow">
+      <button id="tape" aria-pressed="false"><i></i><span id="tapeLabel">Record what it plays</span></button>
+      <button id="tapeSave" hidden>Save</button>
+    </div>
+    <audio id="tapePlay" controls hidden></audio>
+  </section>
+
+  <section aria-label="Sounds">
+    <div class="bankrow">
+      <p id="bankEmpty" class="small">Your sounds will line up here.</p>
+      <div id="bank" class="bank"></div>
+    </div>
+    <div id="picked" class="picked" hidden>
+      <p id="pickedInfo" class="small"></p>
+      <div class="pickrow">
+        <button id="pickedPlay">Hear it</button>
+        <span class="lab">Use it as</span>
+        <div id="roles" class="seg"></div>
+        <button id="pickedDelete" class="danger">Throw away</button>
+      </div>
+    </div>
+  </section>
+
+  <section aria-label="The loop">
+    <canvas id="grid" role="img" aria-label="The loop: six rows of sixteenth-note steps. Tap a row's name to switch it off, a step to add or remove a hit, the dice to re-roll the row."></canvas>
+    <ul id="news" class="news" aria-live="polite"></ul>
+    <p id="key" class="small"></p>
+  </section>
+
+  <section class="controls" aria-label="Controls">
+    <div class="choice">
+      <span class="lab">Tempo</span>
+      <div class="tempo">
+        <button id="slower" aria-label="Slower">−</button>
+        <input id="tempo" type="range" min="50" max="180" step="1" aria-label="Tempo in beats per minute">
+        <button id="faster" aria-label="Faster">+</button>
+        <output id="tempoOut"></output>
+      </div>
+    </div>
+    <div class="choice">
+      <span class="lab">Right now</span>
+      <div class="acts">
+        <button id="change">Change something</button>
+        <button id="newBeat">New beat</button>
+      </div>
+    </div>
+    <div id="choices"></div>
+    <div class="choice">
+      <span class="lab">What it may do</span>
+      <div id="switches" class="acts"></div>
+    </div>
+    <p class="small">On the grid: tap a row's name to switch it off, tap a step to add or remove a hit, tap the dice to give that row a new sound and pattern. Yellow outlines are one-off hits, yellow dots are pitch bends. A green box marks a silence left for you to fill. A recording is never longer than one loop.</p>
+    <p class="small">Other versions: <a href="../chat/">Chat</a> · <a href="../">First version</a></p>
+  </section>
+</aside>
+
+<script type="module">
+// The page, its scripts and its styles are published together but cached one by one, so after an
+// update a browser can hold a new page with an old script, and nothing works. Fetch every file
+// afresh before starting, then load the styles again.
+const files = ['looper.js', 'pattern.js', 'fx.js', 'looper.css', '../shared/base.css', '../shared/audio-io.js', '../shared/segmenter.js', '../shared/phrase.js', '../shared/tap-worklet.js', '../analysis.js'];
+await Promise.all(files.map((f) => fetch(f, { cache: 'reload' }).catch(() => {})));
+for (const link of document.querySelectorAll('link[rel=stylesheet][href$=".css"]')) link.href = link.getAttribute('href');
+import('./looper.js');
+</script>
+</body>
+</html>

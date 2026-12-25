@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Echolaliator chat</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/base.css">
+<link rel="stylesheet" href="chat.css">
+</head>
+<body>
+<header class="top">
+  <h1>Echolaliator <span>chat</span></h1>
+  <span id="state" class="state off">Off</span>
+  <span id="beat" class="beat" hidden title="The beat it has found, in beats per minute"><i id="beatDot"></i><span id="beatText"></span></span>
+  <span class="spacer"></span>
+  <button id="menu" class="quiet" aria-haspopup="dialog">Settings</button>
+</header>
+
+<main id="talk">
+  <section id="hero" class="hero">
+    <h2>You make a sound. It makes a sound.</h2>
+    <p>Clap, tap, sing, whistle, say something. When you stop, it answers straight away, for about as long as you did, using only sounds you have made.</p>
+    <p>Speak to it, and after a few things you have said it starts saying new things back: pieces of your own sentences, cut where there is a clean break between words and joined to pieces of other sentences. It only ever says words you said, in runs you said them in.</p>
+    <p>It works out your words a moment after each answer, so it is always one step behind. Until it has speech to work with, and for sounds that are not speech, it plays with the sound itself: rearranging its syllables, imitating it with older sounds, mocking, stuttering, breaking down.</p>
+    <button id="heroStart" class="primary big">Start</button>
+    <p class="small">It will ask to use your microphone. Sounds stay in this tab; the speech models (about 165 MB, downloaded once) runs in it too. No headphones needed: it stops listening while it plays.</p>
+  </section>
+  <div id="turns" class="turns"></div>
+  <div id="live" class="turn you" hidden>
+    <div class="bubble live"><div id="liveWave" class="wave"></div></div>
+  </div>
+</main>
+
+<footer class="dock">
+  <button id="mic" class="mic" aria-pressed="false"><i></i><span id="micLabel">Start</span></button>
+  <div class="meter" title="Drag the line: sound louder than it counts as you">
+    <div id="level"></div>
+    <input id="threshold" type="range" min="-70" max="-10" step="1" aria-label="Listening threshold: sound louder than this counts as you">
+  </div>
+</footer>
+
+<div id="sheet" hidden>
+  <div id="scrim" class="scrim"></div>
+  <aside class="sheet" role="dialog" aria-labelledby="sheetTitle">
+    <div class="sheet-head"><h2 id="sheetTitle">Settings</h2><button id="closeSheet">Close</button></div>
+
+    <label class="field"><span>It answers after this much silence</span><output id="pauseOut"></output>
+      <input id="pause" type="range" min="0.15" max="1.2" step="0.05"></label>
+    <p class="small">Shorter is snappier, but it may answer between two hits of a slow rhythm.</p>
+
+    <label class="check"><input id="lock" type="checkbox"><span>Answer on the beat<span class="small">When your sounds fall on a steady beat, its answers wait for the next one.</span></span></label>
+    <label class="check"><input id="words" type="checkbox"><span>Pick up words<span class="small">After each answer it works out what you said and where each word is, for use in later answers. It never waits for this. English only. Speech models: <span id="model">not loaded</span>.</span></span></label>
+    <label class="check"><input id="headphones" type="checkbox"><span>I am wearing headphones<span class="small">Then it keeps listening while it plays, and you can talk over it.</span></span></label>
+
+    <h3>Under the bonnet</h3>
+    <p class="small">Round trip, from playing a sound to hearing it in the microphone: <span id="trip">not known yet</span>. It uses this to line its answers up with your beat.</p>
+
+    <h3>Memory</h3>
+    <button id="clear" class="danger">Forget everything</button>
+
+    <h3>The other versions</h3>
+    <p><a href="../looper/">Looper</a>: a beat that builds itself from your sounds. <a href="../">The first version</a>, with everything in one place.</p>
+  </aside>
+</div>
+
+<script type="module" src="chat.js"></script>
+</body>
+</html>
