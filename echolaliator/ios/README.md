@@ -76,7 +76,7 @@ from which Xcode makes every size.
 4. With the screen locked, does it still record in the gaps? iOS may mute
    the microphone for a web view in the background even though playback
    continues.
-5. "Record what it plays", then Save: the share sheet should appear.
+5. "Record what it plays and hears", then Save: the share sheet should appear.
 
 To look at the page's console, connect the phone to the Mac and use Safari,
 Develop, [the phone], Echolaliator.
