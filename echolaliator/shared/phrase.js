@@ -132,6 +132,9 @@ export function makePhrase(samples, sr, ctx, { fine = false, dry = false } = {})
       pitch: held ? held.midi : s.pitch, centroid: s.centroid, flat: s.flat, held,
     };
   }).filter((c) => c.dur >= 0.04);
+  // A long stretch is taken in pieces whether or not there is anything in it. A piece more than
+  // 20 dB quieter than the loudest one is silence, or the room: it is left out.
+  if (fine && p.cuts.length > 1) { const top = Math.max(...p.cuts.map((c) => c.peak)); p.cuts = p.cuts.filter((c) => c.peak >= 0.1 * top); }
   if (!p.cuts.length) p.cuts = [{ phrase: p, index: 0, t: 0, dur: a.duration, attack: 0, peak: 0.3, gain: 1, pitch: a.medPitch, centroid: a.centroid, flat: a.flatness, held: null }];
   p.peak = Math.max(...p.cuts.map((c) => c.peak));
   p.first = p.cuts[0].t + p.cuts[0].attack; // when the first sound in the recording starts

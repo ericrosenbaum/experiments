@@ -12,9 +12,7 @@
 <body>
 <main class="panel idle" id="panel">
   <div class="stage">
-    <canvas id="orbit" role="img" aria-label="The bank: every slice of every recording, as a dot round the play button"></canvas>
-    <span class="tag in">In</span>
-    <button id="rec" class="pad rec" aria-pressed="false"><i class="led"></i><span>Record</span></button>
+    <canvas id="orbit" role="img" aria-label="The bank: each recording is a ring round the play button, drawn from its loudness and coloured by its pitch. Tap one to hear it."></canvas>
     <button id="shuffle" class="round" aria-label="Shuffle everything" title="New chords, new sounds and new patterns for every part" disabled>
       <svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3.5"/><g fill="currentColor" stroke="none"><circle cx="8.2" cy="8.2" r="1.5"/><circle cx="15.8" cy="8.2" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="8.2" cy="15.8" r="1.5"/><circle cx="15.8" cy="15.8" r="1.5"/></g></svg>
     </button>
@@ -28,24 +26,14 @@
 
   <div id="intro" class="intro">
     <h2>Make a few different sounds</h2>
-    <p class="tries"><span><b class="k-hit">●</b> clap</span><span><b class="k-low">●</b> hum low</span><span><b class="k-held">●</b> hold a note</span><span><b class="k-note">●</b> sing</span></p>
     <p id="hint" class="small" aria-live="polite">Each one becomes part of the band.</p>
   </div>
+  <canvas id="outBars" class="bars" role="img" aria-label="How loud the loop is" hidden></canvas>
 
-  <div id="bankInfo" class="bankinfo" hidden>
-    <p id="bankLine" class="tag" aria-live="polite"></p>
-    <p id="legend" class="legend"></p>
+  <div class="pads">
+    <button id="rec" class="pad rec" aria-pressed="false"><i class="led"></i><span>Record</span></button>
+    <div id="events" class="modes" role="group" aria-label="What it is playing. Tap one to switch to it now."></div>
   </div>
-  <div id="bandRow" class="row" hidden>
-    <span class="tag">Band</span>
-    <div id="band" class="band" role="group" aria-label="The band: the six parts. Tap one to switch it off or on."></div>
-  </div>
-  <div id="outRow" class="row" hidden>
-    <span class="tag">Out</span>
-    <canvas id="outBars" class="bars" role="img" aria-label="How loud the loop is"></canvas>
-  </div>
-
-  <div id="events" class="modes" role="group" aria-label="What it is playing. Tap one to switch to it now."></div>
 
   <div class="foot">
     <button id="style" class="pad style" aria-label="Musical style. Tap for the next one." title="The musical style: tap for the next one"><i class="led"></i><span id="styleName">Electro</span><b aria-hidden="true">›</b></button>
