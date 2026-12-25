@@ -809,6 +809,11 @@ function shaped(id, dur, v, n, i = 0) {
 }
 // The key note, in the octave nearest to a given pitch.
 const keyMidi = (near) => (keyPc == null ? near : near + ((((keyPc - near) % 12) + 18) % 12) - 6);
+// Where each part sits from left (-1) to right (1). The kick and the bass stay in the middle, where
+// the weight is; the snare and the hat lean apart; the notes of a chord are spread across; the
+// melody wanders slowly from one side to the other. A sound placed to one side is spread over two
+// speakers at less than full level in each, so it is turned up a little to stay as loud as it was.
+const PAN = { snare: -0.2, hat: 0.4 }, SPREAD = 0.55, WANDER = 0.4, PANNED = 1.3;
 function sound(t, cell, when, n) {
   const sd = stepDur();
   if (cell.then) { // two notes in one step
@@ -832,7 +837,8 @@ function sound(t, cell, when, n) {
     const c = cell.cut || (cell.v < 0.5 && t.sounds.length > 1 ? t.sounds[1 + ((n % steps) % (t.sounds.length - 1))] : t.sounds[0]), rate = 2 ** ((t.shift + (cell.up || 0)) / 12); // quiet hits use the other pieces
     const max = t.id === 'hat' ? 0.16 : t.id === 'kick' ? 0.45 : 0.4; // long enough to take in what follows the attack
     seen(t, c, when, 0.1, t.shift + (cell.up || 0), echo, verb, thick || F.drive, true);
-    io.play({ ...route, buffer: c.phrase.buffer, when, offset: c.t, dur: Math.min((c.phrase.duration - c.t) / rate, max, room), gain: (c.punch || c.gain) * cell.v ** 1.6 * (t.id === 'hat' ? 0.5 : 1) * level, rate, decay: true });
+    const side = PAN[t.id] ? PAN[t.id] * (cell.v < 0.5 && t.id === 'hat' ? -1 : 1) : 0; // the hat's quiet hits answer from the other side
+    io.play({ ...route, ...(side ? { pan: { at: side } } : null), buffer: c.phrase.buffer, when, offset: c.t, dur: Math.min((c.phrase.duration - c.t) / rate, max, room), gain: (c.punch || c.gain) * cell.v ** 1.6 * (t.id === 'hat' ? 0.5 : 1) * level * (side ? PANNED : 1), rate, decay: true });
     return;
   }
   if (t.id === 'chord') {
@@ -850,8 +856,9 @@ function sound(t, cell, when, n) {
       const rate = 2 ** ((target - own) / 12), len = held ? Math.min(Math.max(cell.len * sd, 0.5), room) : 0;
       io.play({
         ...route, ...(F.shape && held ? shaped('chord', len, cell.v, n, i) : null), ...(held ? { ...sustain(c), offset: 0 } : { buffer: c.phrase.buffer, offset: from }), when: when + i * (cell.roll || 0), rate,
+        pan: { at: k > 1 ? SPREAD * ((2 * i) / (k - 1) - 1) : 0 }, // low notes to the left, high to the right
         dur: held ? len : Math.min((end - from) / rate, Math.max(cell.len * sd * 1.8, 0.5), room),
-        gain: (c.gain * cell.v ** 1.6 * 0.55 * (i === 0 || i === k - 1 ? 1 : 0.8) * level) / Math.sqrt(k),
+        gain: (c.gain * cell.v ** 1.6 * 0.55 * (i === 0 || i === k - 1 ? 1 : 0.8) * level * PANNED) / Math.sqrt(k),
       });
     });
     return;
@@ -893,7 +900,8 @@ function sound(t, cell, when, n) {
     io.play({
       ...route, ...(F.shape ? shaped(t.id, len, cell.v, n) : null), ...(long ? { ...sustain(c), offset: 0 } : { buffer: c.phrase.buffer, offset: from }), when, rate,
       dur: len,
-      gain: c.gain * cell.v ** 1.6 * (t.id === 'bass' ? 0.9 : 0.75) * level,
+      ...(t.id === 'lead' ? { pan: { at: WANDER * Math.sin(when * 0.37) } } : null), // from side to side and back in seventeen seconds
+      gain: c.gain * cell.v ** 1.6 * (t.id === 'bass' ? 0.9 : 0.75 * PANNED) * level,
       scoop: S.bends ? cell.scoop : 0, fall: S.bends ? cell.fall : 0,
     });
   });
