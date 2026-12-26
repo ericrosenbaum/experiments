@@ -44,7 +44,7 @@ const SWITCHES = [
   { key: 'bends', label: 'Pitch bends' },
   { key: 'borrow', label: 'Borrow tunes I sing' },
 ];
-const DEFAULTS = { bpm: 100, density: 2, dynamics: 2, swing: 0, evolve: 2, events: 1, styles: 1, fills: 2, gaps: 3, scale: 0, bars: 1, bass: true, chord: true, lead: true, bends: true, borrow: true };
+const DEFAULTS = { bpm: 100, density: 2, dynamics: 2, swing: 0, evolve: 2, events: 1, styles: 1, fills: 2, gaps: 2, scale: 0, bars: 1, bass: true, chord: true, lead: true, bends: true, borrow: true };
 // A chord is one sound layered at several pitches, so that sound has to have
 // a held note in it: a fifth of a second or more, mostly pitched, not
 // wandering far. Whatever comes just before and after the held part is
@@ -1320,6 +1320,16 @@ function renderTransport() {
   $('mic').setAttribute('aria-pressed', listening);
   $('shuffle').disabled = !bank.length;
 }
+// How it works: the explainer page, laid over this one so that the loop goes on playing.
+function about(open) {
+  const f = $('aboutPage');
+  if (open && !f.getAttribute('src')) {
+    f.onload = () => { try { for (const a of f.contentDocument.querySelectorAll('a[href="./"]')) a.onclick = (e) => { e.preventDefault(); about(false); }; } catch {} }; // its own way back closes it
+    f.src = 'about.html';
+  }
+  $('about').hidden = !open;
+  (open ? $('closeAbout') : $('openAbout')).focus();
+}
 function settings(open) {
   $('sheet').hidden = $('scrim').hidden = !open;
   if (open) { renderBank(); $('closeSettings').focus(); } else $('openSettings').focus();
@@ -1452,7 +1462,9 @@ function buildUI() {
   $('reset').onclick = reset;
   $('openSettings').onclick = () => settings(true);
   $('closeSettings').onclick = $('scrim').onclick = () => settings(false);
-  addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('sheet').hidden) settings(false); });
+  addEventListener('keydown', (e) => { if (e.key !== 'Escape') return; if (!$('about').hidden) about(false); else if (!$('sheet').hidden) settings(false); });
+  $('openAbout').onclick = (e) => { e.preventDefault(); about(true); };
+  $('closeAbout').onclick = () => about(false);
   $('mic').onclick = () => listen(!listening);
   $('micSelect').onchange = async (e) => { try { await io.useMic(e.target.value); } catch (err) { say('Could not open that microphone: ' + err.message); } renderMics(); };
   $('tape').onclick = toggleTape;
