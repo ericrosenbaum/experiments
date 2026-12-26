@@ -1,0 +1,280 @@
+// Pattern generators for the looper. Pure functions, no audio: they return
+// arrays of cells (one slot per sixteenth note, null where nothing plays).
+//
+// A cell is { v, len, deg?, degs?, scoop?, fall? }:
+//   v     loudness, 0..1 (this is where accents and ghost notes live)
+//   len   length in steps
+//   deg   scale degree for bass and melody (0 is the key note, 7-note scales
+//         reach the octave at 7, 5-note scales at 5); degs is a chord
+//   scoop, fall   pitch bends in semitones
+const rnd = Math.random;
+const any = (a) => a[Math.floor(rnd() * a.length)];
+const chance = (p) => rnd() < p;
+
+export const SCALES = {
+  'Minor 5': [0, 3, 5, 7, 10],
+  'Major 5': [0, 2, 4, 7, 9],
+  Minor: [0, 2, 3, 5, 7, 8, 10],
+  Major: [0, 2, 4, 5, 7, 9, 11],
+  Dorian: [0, 2, 3, 5, 7, 9, 10],
+};
+export function degToSemis(scale, deg) {
+  const n = scale.length, o = Math.floor(deg / n);
+  return scale[((deg % n) + n) % n] + 12 * o;
+}
+export function semisToDeg(scale, semis) {
+  let best = 0, err = Infinity;
+  for (let d = -2 * scale.length; d <= 3 * scale.length; d++) {
+    const e = Math.abs(degToSemis(scale, d) - semis);
+    if (e < err) { err = e; best = d; }
+  }
+  return best;
+}
+
+// ---------- harmony: one chord root per stretch of the loop ----------
+const PROGS7 = [[0, 5, 3, 4], [0, 3, 4, 0], [0, 6, 5, 6], [0, 0, 3, 4], [0, 2, 3, 4], [0, 5], [0, 3], [0, 4]];
+const PROGS5 = [[0, 3, 2, 3], [0, 0, 2, 3], [0, 4, 3, 0], [0, 3], [0, 2], [0, 4]];
+export function genHarmony(steps, scaleLen) {
+  let prog = any(scaleLen === 5 ? PROGS5 : PROGS7);
+  if (steps === 16 && prog.length === 4 && chance(0.5)) prog = prog.slice(0, 2);
+  return { prog, seg: steps / prog.length };
+}
+export const rootAt = (h, step) => h.prog[Math.floor(step / h.seg) % h.prog.length];
+const triad = (root) => [root, root + 2, root + 4];
+// the chord tone nearest to a degree
+function toChord(deg, root, n) {
+  let best = deg, err = Infinity;
+  for (let o = -1; o <= 2; o++) for (const t of triad(root)) {
+    const d = t + o * n;
+    if (Math.abs(d - deg) < err) { err = Math.abs(d - deg); best = d; }
+  }
+  return best;
+}
+
+const empty = (steps) => new Array(steps).fill(null);
+// Write one bar's worth of hits into each bar, calling vary(bar) for changes.
+function bars(steps, make) {
+  const cells = empty(steps);
+  for (let b = 0; b < steps / 16; b++) for (const [s, cell] of make(b)) if (s >= 0 && s < 16) cells[b * 16 + s] = cell;
+  return cells;
+}
+
+// ---------- drums ----------
+// o = { density: 0..2, dynamics: 0 flat | 1 accents | 2 funky }
+export function genKick(steps, o) {
+  const style = any(['four', 'pocket', 'pocket', 'broken']);
+  const main = style === 'four' ? [0, 4, 8, 12] : style === 'pocket' ? [0, chance(0.5) ? 8 : 10] : [0, 6, 10];
+  const extra = [3, 6, 7, 11, 14, 15].filter((s) => !main.includes(s) && chance([0.08, 0.2, 0.36][o.density]));
+  return bars(steps, (b) => {
+    const hits = new Map(main.map((s) => [s, { v: o.dynamics ? (s === 0 ? 1 : 0.88) : 0.9, len: 2 }]));
+    for (const s of extra) hits.set(s, { v: o.dynamics ? 0.66 : 0.9, len: 2 });
+    if (b > 0 && chance(0.5)) { const s = any([7, 11, 14, 15]); hits.has(s) ? hits.delete(s) : hits.set(s, { v: 0.7, len: 2 }); } // bar two differs a little
+    if (o.dynamics === 2) for (const s of [...hits.keys()]) if (s > 1 && !hits.has(s - 1) && chance(0.2)) hits.set(s - 1, { v: 0.3, len: 1 }); // a ghost just before
+    return hits;
+  });
+}
+export function genSnare(steps, o) {
+  const push = o.density > 0 && chance(0.4) ? any([7, 10, 15]) : null;
+  return bars(steps, (b) => {
+    const hits = new Map([[4, { v: 0.95, len: 2 }], [12, { v: 1, len: 2 }]]);
+    if (push != null && (b > 0 || chance(0.5))) hits.set(push, { v: o.dynamics ? 0.6 : 0.9, len: 1 });
+    // ghost notes: very quiet hits on the in-between sixteenths
+    if (o.dynamics) for (const s of [1, 3, 5, 7, 9, 11, 13, 15]) if (!hits.has(s) && chance(o.dynamics === 2 ? 0.24 : 0.07)) hits.set(s, { v: 0.16 + rnd() * 0.16, len: 1 });
+    return hits;
+  });
+}
+export function genHat(steps, o) {
+  const every = o.density === 0 ? any([4, 'off']) : o.density === 1 ? 2 : any([1, 1, 2]);
+  const accents = any([[0, 3, 6, 10, 12], [0, 3, 6, 8, 11, 14], [2, 6, 10, 14], [0, 4, 7, 10, 12]]); // displaced accents for "funky"
+  const skip = o.dynamics === 2 ? [any([1, 5, 9, 13]), any([3, 7, 11, 15])] : [];
+  return bars(steps, () => {
+    const hits = new Map();
+    for (let s = 0; s < 16; s++) {
+      if (every === 'off' ? s % 4 !== 2 : s % every !== 0) continue;
+      if (every === 1 && skip.includes(s)) continue;
+      let v = 0.7;
+      if (o.dynamics === 1) v = s % 4 === 0 ? 0.85 : s % 2 === 0 ? 0.55 : 0.32;
+      if (o.dynamics === 2) v = accents.includes(s) ? 0.9 : 0.24 + rnd() * 0.2;
+      hits.set(s, { v, len: 1 });
+    }
+    if (every !== 1 && o.density > 0 && chance(0.5)) hits.set(any([7, 13, 15]), { v: o.dynamics ? 0.3 : 0.7, len: 1 }); // one doubled sixteenth
+    return hits;
+  });
+}
+
+// ---------- bass, chords, melody ----------
+const BASS = [[[0, 8], [0, 10], [0]], [[0, 6, 8], [0, 3, 8, 11], [0, 6, 10], [0, 8, 14]], [[0, 3, 6, 8, 11, 14], [0, 2, 4, 6, 8, 10, 12, 14], [0, 3, 6, 10, 12, 14]]];
+export function genBass(steps, o, h, n) {
+  const rhythm = any(BASS[o.density]), cells = empty(steps);
+  for (let b = 0; b < steps / 16; b++) rhythm.forEach((s, i) => {
+    const at = b * 16 + s, root = rootAt(h, at), next = i + 1 < rhythm.length ? rhythm[i + 1] : 16;
+    let deg = root;
+    if (i > 0 && chance(0.22)) deg = any([root + n, root + (n === 5 ? 3 : 4)]); // octave or fifth
+    cells[at] = { v: o.dynamics ? (s % 8 === 0 ? 1 : s % 2 ? 0.6 : 0.78) : 0.9, len: Math.min(3, next - s), deg };
+  });
+  return cells;
+}
+const STABS = [[[0], [0, 10], [4, 12]], [[0, 6], [0, 3, 6], [2, 6, 10, 14], [0, 6, 12]], [[0, 3, 6, 10, 12], [2, 5, 8, 11, 14], [0, 2, 6, 8, 10, 14]]];
+export function genChords(steps, o, h) {
+  const rhythm = any(STABS[o.density]), cells = empty(steps), long = chance(0.4);
+  for (let b = 0; b < steps / 16; b++) rhythm.forEach((s, i) => {
+    const at = b * 16 + s, next = i + 1 < rhythm.length ? rhythm[i + 1] : 16;
+    cells[at] = { v: o.dynamics ? (i === 0 ? 0.8 : 0.55) : 0.7, len: Math.min(long ? 6 : 2, next - s), degs: triad(rootAt(h, at)) };
+  });
+  return cells;
+}
+
+// A melody: a one-bar rhythm, a wandering line that lands on chord notes on
+// the strong beats, and (over two bars) the same rhythm answered differently.
+export function genLead(steps, o, h, n, bends) {
+  const want = [3, 5, 8][o.density] + Math.floor(rnd() * 2);
+  const weight = (s) => (s % 4 === 0 ? 3 : s % 2 === 0 ? 2 : 1);
+  const rhythm = new Set([any([0, 0, 2])]);
+  for (let guard = 0; rhythm.size < want && guard < 200; guard++) { const s = Math.floor(rnd() * 16); if (rnd() * 3 < weight(s)) rhythm.add(s); }
+  const order = [...rhythm].sort((a, b) => a - b), cells = empty(steps);
+  let deg = toChord(any([0, 2, 4]), h.prog[0], n), firstBar = [];
+  for (let b = 0; b < steps / 16; b++) order.forEach((s, i) => {
+    const at = b * 16 + s, root = rootAt(h, at), next = i + 1 < order.length ? order[i + 1] : 16;
+    const lastNote = b === steps / 16 - 1 && i === order.length - 1;
+    if (b > 0 && i < order.length / 2) deg = firstBar[i]; // the answer starts the same way
+    else {
+      let move = any([-2, -1, -1, 1, 1, 2, 0]);
+      if (deg + move < -1 || deg + move > n + 3) move = -move; // turn round at the edges of its range
+      deg += move;
+      if (s % 4 === 0 || lastNote) deg = toChord(deg, lastNote ? 0 : root, n);
+    }
+    if (b === 0) firstBar.push(deg);
+    const cell = { v: o.dynamics ? (s % 4 === 0 ? 0.92 : s % 2 === 0 ? 0.74 : 0.56) : 0.85, len: Math.min(4, next - s), deg };
+    if (bends && cell.len >= 2 && chance(0.2)) cell.scoop = any([-1, -2, -2, 2]);
+    if (bends && lastNote && chance(0.5)) cell.fall = any([-3, -5, -12]);
+    cells[at] = cell;
+  });
+  return cells;
+}
+
+// A sung tune ([{ t, dur, midi }]) laid onto the grid: its rhythm stretched
+// to the nearest sensible length, its notes moved onto the scale.
+export function leadFromTune(tune, steps, stepDur, keyMidi, scale) {
+  const t0 = tune[0].t, total = tune[tune.length - 1].t + tune[tune.length - 1].dur - t0;
+  let f = 1;
+  while ((total * f) / stepDur > steps) f /= 2;
+  while ((total * f) / stepDur < 6) f *= 2;
+  const span = Math.min(steps, Math.max(8, Math.ceil((total * f) / stepDur / 8) * 8)); // repeats every half bar, bar or two
+  const degs = tune.map((nt) => semisToDeg(scale, nt.midi - keyMidi));
+  const mid = [...degs].sort((a, b) => a - b)[degs.length >> 1];
+  const shift = Math.round((2 - mid) / scale.length) * scale.length; // keep it around the middle of the range
+  const cells = empty(steps);
+  tune.forEach((nt, i) => {
+    const s = Math.round(((nt.t - t0) * f) / stepDur);
+    if (s >= span || cells[s]) return;
+    const cell = { v: s % 4 === 0 ? 0.9 : 0.72, len: Math.max(1, Math.min(6, Math.round((nt.dur * f) / stepDur))), deg: degs[i] + shift };
+    for (let at = s; at < steps; at += span) cells[at] = { ...cell };
+  });
+  return cells;
+}
+
+// ---------- events ----------
+// The cells below may also carry
+//   then  a second note half a step later (thirty-second notes): { v, deg? }
+//   semi  a shift in semitones on top of the scale degree, for playing outside the key
+
+// A strong fill for one or two parts, `len` steps long, ending the loop. The
+// parts interlock, trade or hit together, get louder, and double up into
+// thirty-second notes. Returns { id: [[offset, cell], ...] }.
+export function genFill(len, ids, h, steps, n) {
+  const style = any(['interlock', 'interlock', 'trade', 'together']), home = h.prog[0], dir = any([-1, 1]);
+  const out = Object.fromEntries(ids.map((id) => [id, []]));
+  for (let i = 0; i < len; i++) {
+    const f = (i + 1) / len, last = i === len - 1, togo = len - 1 - i;
+    let who = ids;
+    if (last || ids.length < 2) who = ids;
+    else if (style === 'together') who = i % 3 === 0 || togo < 3 ? ids : [];
+    else if (style === 'trade') who = [ids[Math.floor(i / 2) % 2]];
+    else who = chance(0.2) ? ids : [ids[i % 2]];
+    for (const id of who) {
+      const cell = { v: Math.min(1, 0.5 + 0.5 * f + (last ? 0.1 : 0)), len: 1 };
+      if (id === 'lead') cell.deg = home + n - dir * togo; // a run that arrives on the first chord
+      else if (id === 'bass') cell.deg = togo <= 2 ? home - togo : i % 2 ? home + n : home;
+      else if (id === 'chord') cell.degs = triad(rootAt(h, steps - len + i));
+      if (!last && chance(0.15 + 0.35 * f)) cell.then = id === 'lead' ? { v: cell.v * 0.8, deg: cell.deg + 2 } : { v: cell.v * 0.75 };
+      out[id].push([i, cell]);
+    }
+  }
+  return out;
+}
+
+// An improvised solo, `total` steps long: runs, arpeggios, a shape repeated
+// on other notes, stabs, held notes and silences. Some stretches are played
+// a semitone (or a tritone) outside the key and then land back inside. It
+// ends with a run that arrives on the key note at step `total`, which is the
+// first step after the solo. Returns a Map of step -> cell.
+export function genSolo(total, h, steps, n, bends) {
+  const out = new Map(), lo = -3, hi = n + 4, home = total - 8;
+  const root = (s) => rootAt(h, s % steps);
+  const put = (s, cell) => { if (s >= 0 && s < total) out.set(s, cell); };
+  const walk = (d, by) => (d + by > hi || d + by < lo ? d - by : d + by);
+  const isTone = (d, r) => [0, 2, 4].includes((((d - r) % n) + n) % n);
+  let s = 0, deg = toChord(any([2, 4, n]), root(0), n), last = '';
+  while (s < home) {
+    const left = home - s;
+    const semi = s >= 8 && left > 8 && chance(0.3) ? any([1, 1, -1, 6]) : 0; // this stretch is outside the key
+    let kind = s === 0 ? any(['stabs', 'long', 'sequence']) : any(['run', 'run', 'run', 'arp', 'arp', 'sequence', 'sequence', 'stabs', 'long', 'space', 'space', 'space']);
+    if (kind === last && kind !== 'run') kind = 'run';
+    last = kind;
+    if (kind === 'space') { s += any([3, 4, 6]); continue; }
+    if (kind === 'long') {
+      deg = toChord(walk(deg, any([-3, -2, 2, 3])), root(s), n);
+      const cell = { v: 0.9, len: any([4, 5, 6]), deg, semi };
+      if (bends) { if (chance(0.6)) cell.scoop = any([-2, -1, 2]); else cell.fall = any([-3, -5]); }
+      put(s, cell);
+      s += cell.len + any([0, 1, 2]);
+      continue;
+    }
+    if (kind === 'stabs') {
+      const r = any([[0, 3, 6], [0, 3, 6, 9], [0, 2, 3, 6], [1, 4, 7, 10]]), alt = chance(0.5) ? n : 0;
+      r.forEach((x, i) => put(s + x, { v: i % 2 ? 0.7 : 0.95, len: 1, deg: deg + (i % 2 ? alt : 0), semi }));
+      s += r[r.length - 1] + any([2, 3, 5]);
+      continue;
+    }
+    if (kind === 'sequence') {
+      const shape = any([[0, 1, 2, 0], [0, 2, 1, 3], [0, -1, 1, 0], [0, 2, 4, 2], [0, 1, 2]]), by = any([-1, -1, -2, 1]);
+      for (let r = any([2, 3, 3]); r > 0; r--) {
+        shape.forEach((x, i) => put(s + i, { v: i === 0 ? 0.95 : 0.68, len: 1, deg: deg + x, semi }));
+        s += shape.length;
+        deg = walk(deg, by);
+      }
+      s += any([0, 1, 2]);
+      continue;
+    }
+    // a run up or down the scale, or an arpeggio through the chord notes; sometimes at double speed
+    const len = Math.min(left, any([4, 5, 6, 8, 10])), fast = chance(0.4), at = s;
+    let dir = deg > n ? -1 : deg < 2 ? 1 : any([-1, 1]);
+    const step = (d) => {
+      if (d + dir > hi || d + dir < lo) dir = -dir;
+      let x = d + dir;
+      if (kind === 'arp') while (!isTone(x, root(at)) && x < hi && x > lo) x += dir;
+      else if (chance(0.12)) x += dir; // a skip
+      return x;
+    };
+    for (let i = 0; i < len; i++) {
+      deg = step(deg);
+      const cell = { v: Math.min(1, 0.55 + (0.4 * i) / len + ((s + i) % 4 === 0 ? 0.1 : 0)), len: 1, deg, semi };
+      if (fast) { deg = step(deg); cell.then = { deg, v: cell.v * 0.85 }; }
+      put(s + i, cell);
+    }
+    s += len;
+    if (s < home && chance(0.7)) { // land on a chord note, back inside the key
+      deg = toChord(deg + dir, root(s), n);
+      const cell = { v: 0.95, len: any([2, 3, 4]), deg };
+      if (bends && chance(0.3)) cell.fall = any([-3, -5, -12]);
+      put(s, cell);
+      s += cell.len + any([0, 1, 2]);
+    }
+  }
+  // the way home
+  const target = Math.abs(deg - n) < Math.abs(deg) ? n : 0, dir = target === 0 || deg >= target ? -1 : 1;
+  const from = Math.max(s, total - any([4, 6, 8]));
+  for (let i = from; i < total; i++) put(i, { v: 0.6 + (0.4 * (i - from)) / (total - from), len: 1, deg: target - dir * (total - i) });
+  out.set(total, { v: 1, len: 4, deg: target });
+  return out;
+}

@@ -1,0 +1,369 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Eric Rosenbaum</title>
+<meta name="description" content="Eric Rosenbaum designs for creative play. Director of Scratch Lab at the Scratch Foundation and co-inventor of Makey Makey.">
+<meta property="og:title" content="Eric Rosenbaum">
+<meta property="og:description" content="Designing for Creative Play">
+<meta property="og:image" content="images/portrait.jpg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<!-- Jost and Montserrat stand in for the Squarespace site's Typekit fonts, futura-pt and proxima-nova. -->
+<link href="https://fonts.googleapis.com/css2?family=Jost:wght@300;400&family=Montserrat:wght@300;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #fcfcfc;
+    --text: #575757;
+    --ink: #111;
+    --heading: #222;
+    --caption: #404040;
+    --muted: #999;
+    --thumb: #eee;
+    --futura: "Jost", futura-pt, "Futura", "Century Gothic", sans-serif;
+    --proxima: "Montserrat", proxima-nova, "Helvetica Neue", Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 300 15px/27px var(--proxima);
+    -webkit-font-smoothing: antialiased;
+  }
+  img { display: block; max-width: 100%; }
+  a { color: var(--ink); text-decoration: none; }
+  p a, .pubs a, .ew-text a {
+    border-bottom: 1px solid rgba(17, 17, 17, .2);
+    transition: border-color .15s;
+  }
+  p a:hover, .pubs a:hover, .ew-text a:hover { border-color: #444; }
+  strong { font-weight: 600; }
+  :focus-visible { outline: 2px solid #111; outline-offset: 3px; }
+  .wrap { width: min(1200px, calc(100% - 80px)); margin: 0 auto; }
+  @media (max-width: 640px) { .wrap { width: calc(100% - 40px); } }
+
+  /* ---------- header ---------- */
+  header.site { padding-top: 85px; display: flex; align-items: center; justify-content: space-between; gap: 32px; }
+  .logo { margin: 0; line-height: 0; }
+  .logo img { width: 377px; height: auto; }
+  nav.top ul { display: flex; gap: 30px; list-style: none; margin: 0; padding: 0; }
+  nav.top a {
+    font: 400 13px/1.6 var(--futura); text-transform: uppercase; letter-spacing: 1px;
+    color: var(--muted); transition: color .15s;
+  }
+  nav.top a:hover, nav.top a[aria-current="true"] { color: var(--ink); }
+
+  .social { display: flex; justify-content: center; gap: 12px; list-style: none; margin: 0; padding: 0; }
+  .social a { display: block; color: var(--ink); transition: opacity .15s; }
+  .social a:hover { opacity: .6; }
+  .social svg { width: 20px; height: 20px; display: block; fill: currentColor; }
+  .social-top { margin: 18px 0 0; }
+
+  /* ---------- section titles ---------- */
+  h2 {
+    font: 300 26px/1.2 var(--futura); text-transform: uppercase; letter-spacing: 1.5px;
+    color: var(--heading); text-align: center; margin: 0 0 32px;
+  }
+  section { padding-top: 90px; scroll-margin-top: 20px; }
+  #projects { padding-top: 26px; }
+
+  /* ---------- project grid ---------- */
+  .filters { display: flex; justify-content: center; flex-wrap: wrap; gap: 6px 26px; margin: 0 0 28px; }
+  .filters button {
+    font: 400 12px/1.6 var(--futura); text-transform: uppercase; letter-spacing: 1px;
+    color: var(--muted); background: none; border: 0; padding: 0; cursor: pointer;
+  }
+  .filters button:hover, .filters button[aria-pressed="true"] { color: var(--ink); }
+  .grid {
+    display: grid; grid-template-columns: repeat(3, 1fr); column-gap: 3%; row-gap: 40px;
+    list-style: none; margin: 0; padding: 0;
+  }
+  .grid li[hidden] { display: none; }
+  .project { display: block; }
+  .project .thumb { aspect-ratio: 1; background: var(--thumb); overflow: hidden; }
+  .project .thumb img { width: 100%; height: 100%; object-fit: cover; transition: opacity .2s; }
+  .project:hover .thumb img { opacity: .85; }
+  .project .title {
+    display: block; margin-top: 11px; text-align: center;
+    font: 300 14px/1.6 var(--futura); text-transform: uppercase; letter-spacing: .06em; color: var(--caption);
+  }
+  .project .desc { display: block; margin: 4px auto 0; max-width: 30em; text-align: center; font-size: 13px; line-height: 21px; color: #8a8a8a; }
+
+  /* ---------- media ---------- */
+  .videos { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; list-style: none; margin: 0 0 70px; padding: 0; }
+  .video .still { position: relative; aspect-ratio: 16 / 9; background: #000; overflow: hidden; }
+  .video .still img { width: 100%; height: 100%; object-fit: cover; }
+  .video .still svg { position: absolute; left: 50%; top: 50%; width: 36px; height: 36px; transform: translate(-40%, -50%); fill: #fff; filter: drop-shadow(0 1px 3px rgba(0, 0, 0, .4)); transition: transform .2s; }
+  .video:hover .still svg { transform: translate(-40%, -50%) scale(1.12); }
+  .video .cap { display: block; text-align: center; font-size: 12px; line-height: 20px; color: var(--text); margin-top: 10px; }
+  .pubs p { font-size: 13px; line-height: 22px; margin: 0 0 11px; }
+  .pubs strong { color: #444; }
+
+  /* ---------- earlier work ---------- */
+  .ew + .ew { margin-top: 70px; }
+  .ew h3 {
+    font: 300 26px/1.2 var(--futura); text-transform: uppercase; letter-spacing: 1.5px;
+    color: var(--heading); text-align: center; margin: 0 0 30px;
+  }
+  .ew-body { display: flex; gap: 34px; align-items: flex-start; }
+  .ew-text { flex: 1; }
+  .ew-text p { font-size: 13px; line-height: 22px; margin: 0 0 12px; }
+  .ew-media { width: 23%; flex: none; display: grid; gap: 24px; }
+
+  /* ---------- bio ---------- */
+  .bio p { margin: 0 0 15px; }
+  .bio-photos { display: grid; grid-template-columns: 1fr 1fr; gap: 34px; margin-top: 36px; }
+  .bio-photos img { width: 100%; aspect-ratio: 3 / 2; object-fit: cover; }
+
+  /* ---------- footer ---------- */
+  footer { padding: 80px 0 60px; }
+  footer .social { justify-content: flex-end; }
+  footer .social a { color: #666; }
+
+  /* ---------- small screens ---------- */
+  @media (max-width: 800px) {
+    header.site { flex-direction: column; padding-top: 48px; gap: 20px; }
+    .logo img { width: 286px; }
+    nav.top ul { gap: 22px; flex-wrap: wrap; justify-content: center; }
+    .social-top { margin-top: 24px; }
+    .ew-body { flex-direction: column; }
+    .ew-media { width: 100%; grid-template-columns: 1fr 1fr; }
+  }
+  @media (max-width: 640px) {
+    .grid { grid-template-columns: repeat(2, 1fr); column-gap: 10px; row-gap: 24px; }
+    .project .title { font-size: 13px; }
+    .project .desc { display: none; }
+    .videos { grid-template-columns: 1fr; gap: 24px; }
+    .bio-photos { grid-template-columns: 1fr; gap: 16px; }
+    footer .social { justify-content: center; }
+    section { padding-top: 64px; }
+  }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <header class="site">
+    <h1 class="logo"><a href="#"><img src="images/logo.png" width="999" height="262" alt="Eric Rosenbaum: Designing for Creative Play"></a></h1>
+    <nav class="top" aria-label="Sections">
+      <ul>
+        <li><a href="#projects">Projects</a></li>
+        <li><a href="#media">Media</a></li>
+        <li><a href="#earlier-work">Earlier Work</a></li>
+        <li><a href="#bio">Bio</a></li>
+      </ul>
+    </nav>
+  </header>
+  <ul class="social social-top">
+      <li><a href="http://www.facebook.com/10103179909078511" aria-label="Facebook"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 21v-7.5h2.5l.4-3h-2.9V8.6c0-.9.3-1.5 1.5-1.5h1.6V4.4c-.3 0-1.2-.1-2.3-.1-2.3 0-3.9 1.4-3.9 4v2.2H7.8v3h2.6V21z"/></svg></a></li>
+      <li><a href="https://www.flickr.com/people/ericrosenbaum/" aria-label="Flickr"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M12 2a10 10 0 100 20 10 10 0 000-20zM8.3 9.4a2.6 2.6 0 100 5.2 2.6 2.6 0 000-5.2zm7.4 0a2.6 2.6 0 100 5.2 2.6 2.6 0 000-5.2z"/></svg></a></li>
+      <li><a href="https://www.youtube.com/channel/UCigKQsaj4JSLRFsrskqlJWg" aria-label="YouTube"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M21.6 7.2a2.5 2.5 0 00-1.8-1.8C18.2 5 12 5 12 5s-6.2 0-7.8.4A2.5 2.5 0 002.4 7.2C2 8.8 2 12 2 12s0 3.2.4 4.8a2.5 2.5 0 001.8 1.8C5.8 19 12 19 12 19s6.2 0 7.8-.4a2.5 2.5 0 001.8-1.8c.4-1.6.4-4.8.4-4.8s0-3.2-.4-4.8zM10 15V9l5.2 3z"/></svg></a></li>
+      <li><a href="http://soundcloud.com/eric-rosenbaum" aria-label="SoundCloud"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 8.6V17h8.2a3.3 3.3 0 000-6.6c-.3 0-.6 0-.9.1A5 5 0 0011 8.6z"/><rect x="1.5" y="12.5" width="1.1" height="4.5" rx=".5"/><rect x="3.7" y="11" width="1.1" height="6" rx=".5"/><rect x="5.9" y="9.8" width="1.1" height="7.2" rx=".5"/><rect x="8.1" y="9.2" width="1.1" height="7.8" rx=".5"/></svg></a></li>
+      <li><a href="https://github.com/ericrosenbaum" aria-label="GitHub"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg></a></li>
+      <li><a href="https://medium.com/@eric.rosenbaum" aria-label="Medium"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12a5.2 5.2 0 1010.4 0A5.2 5.2 0 002 12zm11.3 0c0 2.7 1.2 4.9 2.6 4.9s2.6-2.2 2.6-4.9-1.2-4.9-2.6-4.9-2.6 2.2-2.6 4.9zm6.4 0c0 2.4.4 4.4 1 4.4s1-2 1-4.4-.4-4.4-1-4.4-1 2-1 4.4z"/></svg></a></li>
+      <li><a href="https://www.linkedin.com/in/eric-rosenbaum-107120/" aria-label="LinkedIn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3.3a2 2 0 110 4 2 2 0 010-4zM3.3 9h3.4v11H3.3zM9 9h3.2v1.5h.1c.5-.9 1.6-1.8 3.3-1.8 3.5 0 4.1 2.3 4.1 5.3V20h-3.4v-5.3c0-1.3 0-2.9-1.8-2.9s-2 1.4-2 2.8V20H9z"/></svg></a></li>
+    </ul>
+
+  <main>
+    <section id="projects" aria-label="Projects">
+      <div class="filters" role="group" aria-label="Filter projects">
+        <button type="button" aria-pressed="true" data-f="all">All</button>
+        <button type="button" aria-pressed="false" data-f="music">Music</button>
+        <button type="button" aria-pressed="false" data-f="making">Making</button>
+        <button type="button" aria-pressed="false" data-f="coding">Coding</button>
+        <button type="button" aria-pressed="false" data-f="art">Art</button>
+      </div>
+      <ul class="grid" id="grid"></ul>
+    </section>
+
+    <section id="media" aria-labelledby="talks-h">
+      <h2 id="talks-h">Talks</h2>
+      <ul class="videos">
+        <li><a class="video" href="https://www.youtube.com/watch?v=JnqIrYari28"><span class="still"><img src="images/talk-tedx-hgse.jpg" alt="" loading="lazy"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 2.5v19l16-9.5z"/></svg></span><span class="cap">TEDxHGSE: New Pathways in Musical Creation</span></a></li>
+        <li><a class="video" href="https://www.youtube.com/watch?v=KKDOVb4QWng"><span class="still"><img src="images/talk-tedx-pioneer-valley.jpg" alt="" loading="lazy"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 2.5v19l16-9.5z"/></svg></span><span class="cap">TEDxPioneerValley: Finding a Voice in Music</span></a></li>
+      </ul>
+      <h2>Workshops</h2>
+      <ul class="videos">
+        <li><a class="video" href="https://www.youtube.com/watch?v=NSgw5PaEGRU"><span class="still"><img src="images/workshop-arnhem.jpg" alt="" loading="lazy"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 2.5v19l16-9.5z"/></svg></span><span class="cap">Music as Material (Arnhem, Netherlands)</span></a></li>
+        <li><a class="video" href="https://www.youtube.com/watch?v=fO6C-kvOsKY"><span class="still"><img src="images/workshop-istanbul.jpg" alt="" loading="lazy"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 2.5v19l16-9.5z"/></svg></span><span class="cap">Cardboard Curiosities (Istanbul, Turkey)</span></a></li>
+      </ul>
+      <h2>Publications</h2>
+      <div class="pubs">
+        <p>Rosenbaum, E. (2017). “<strong>Musical Making.</strong>” In A. King, E. Himonides, S. A. Ruthmann (Eds.) The Routledge Companion to Music, Technology, and Education pp 249-261. Routledge, London. [<a href="https://www.routledge.com/The-Routledge-Companion-to-Music-Technology-and-Education/King-Himonides-Ruthmann/p/book/9780367869618">link</a>]</p>
+        <p>Rosenbaum, E. (2015). "<strong>Explorations in Musical Tinkering</strong>" Unpublished Dissertation. [<a href="https://www.ericrosenbaum.com/s/rosenbaum-musical-tinkering-dissertation.pdf">PDF</a>]</p>
+        <p>Resnick, M., &amp; Rosenbaum, E. (2013). <strong>Designing for Tinkerability</strong>. In M. Honey &amp; D.E. Hunter (Eds.) Design, Make, Play pp. 163-181. Routledge, London. [<a href="https://www.ericrosenbaum.com/s/designing-for-tinkerability-76l2.pdf">PDF</a>]</p>
+        <p>Blanton, A. &amp; Rosenbaum, E. (2013). <strong>The Banana Interface</strong>. In Make Magazine, Volume 33 [<a href="http://www.make-digital.com/make/vol33/?pg=56#pg56">magazine</a>] [<a href="http://makezine.com/projects/make-33/the-banana-interface/">html</a>]</p>
+        <p>Koschitz, J. &amp; Rosenbaum, E. (2012). "<strong>Exploring algorithmic geometry with "beetle blocks": a graphical programming language for generating 3D forms</strong>." International Conference on Geometry and Graphics.</p>
+        <p>Silver, J. &amp; Rosenbaum, E. (2012). "<strong>Makey Makey: Improvising Tangible and Nature-Based User Interfaces</strong>." in proceedings of the International Conference on Tangible, Embedded and Embodied Interaction. [<a href="https://www.ericrosenbaum.com/s/silver-makeymakey-TEI.pdf">PDF</a>]</p>
+        <p>Rosenbaum, E. (2011). "<strong>MelodyMorph: A Reconfigurable Musical Instrument</strong>." in Proceedings of the International Conference on New Interfaces for Musical Expression. Oslo, Norway, 2011. [<a href="https://www.ericrosenbaum.com/s/rosenbaum-melodymorph-NIME.pdf">PDF</a>]</p>
+        <p>Yarosh, S., Radu, I., Hunter, S. and Rosenbaum, E. (2011). "<strong>Examining values: an analysis of nine years of IDC research</strong>." in Proceedings of the 10th International Conference on Interaction Design and Children. [<a href="https://www.ericrosenbaum.com/s/yarosh-values-IDC.pdf">PDF</a>]</p>
+        <p>Rosenbaum, E. &amp; Silver, J. (2010). "<strong>Singing Fingers: fingerpainting with sound.</strong>" in Proceedings of the 9th International Conference on Interaction Design and Children, IDC 2010 (New York, NY, USA: ACM, 2010), 308-310. [<a href="https://www.ericrosenbaum.com/s/rosenbaum-singingfingers-IDC.pdf">PDF</a>]</p>
+        <p>Silver, J. &amp; Rosenbaum, E. (2010). "<strong>Twinkle: programming with color.</strong>" Proceedings of the fourth international conference on Tangible, embedded, and embodied interaction (Cambridge, Massachusetts, USA, 2010), 383-384. [<a href="https://www.ericrosenbaum.com/s/silver_twinkle_TEI.pdf">PDF</a>]</p>
+        <p>Rosenbaum, E., Eastmond, E., and Mellis, D. (2010) "<strong>Empowering programmability for tangibles.</strong>" Proceedings of the fourth international conference on Tangible, embedded, and embodied interaction (Cambridge, Massachusetts, USA, 2010), 357-360. [<a href="https://www.ericrosenbaum.com/s/rosenbaum-Scratch4Arduino-TEI.pdf">PDF</a>]</p>
+        <p>Resnick, M. et al. (2009) "<strong>Scratch: Programming For All</strong>" Communications of the ACM, Volume 52 Issue 11. [<a href="http://dl.acm.org/citation.cfm?id=1592779">link</a>]</p>
+        <p>Rosenbaum, E. (2009). "<strong>Jots: Cultivating reflective learning in scratch.</strong>" Unpublished Master's thesis. [<a href="https://www.ericrosenbaum.com/s/rosenbaum-jots-thesis.pdf">PDF</a>]</p>
+        <p>Rosenbaum, E. (2009). "<strong>Glowdoodle: A medium for expressive inquiry.</strong>" Proceedings of the seventh ACM conference on Creativity and Cognition (Berkeley, California, USA, 2009), 469-470. [<a href="https://www.ericrosenbaum.com/s/rosenbaum-glowdoodle-CC.pdf">PDF</a>]</p>
+        <p>Silver, J. &amp; Rosenbaum, E. (2009). "<strong>Gifts for Intertwining with Modern Nature.</strong>" Short paper awarded a special mention in the 2009 Como for Children competition at International Conference on Interaction Design and Children. [<a href="https://www.ericrosenbaum.com/s/silver-C4C-IDC.pdf">PDF</a>]</p>
+        <p>Rosenbaum, E. (2009). "<strong>Jots: Reflective learning in scratch.</strong>" In Proceedings of the 8th International Conference on Interaction Design and Children. ACM New York, NY, USA, 2009. 284-285. [<a href="https://www.ericrosenbaum.com/s/rosenbaum-jots-IDC.pdf">PDF</a>]</p>
+        <p>Rosenbaum, E. (2008). "<strong>Scratch for Second Life.</strong>" In S. Veeragoudar Harrell (Chair &amp; Organizer), Virtually there: Emerging designs for STEM teaching and learning in immersive online 3D microworlds. Symposium in Proceedings of the International Conference on Learning Sciences. [<a href="https://www.ericrosenbaum.com/s/rosenbaum-S4SL-ICLS.pdf">PDF</a>]</p>
+        <p>Rosenbaum, E., Klopfer, E., Boughner B., and Rosenheck, L. (2007). "<strong>Engaging Students in Science Controversy through an Augmented Reality Role-Playing Game.</strong>" In Conference Proceedings of Computer Supported Collaborative Learning. [<a href="https://www.ericrosenbaum.com/s/rosenbaum-posit-CSCL.pdf">PDF</a>]</p>
+        <p>Rosenbaum, E., Klopfer, E., and Perry, J. (2007). "<strong>On Location Learning: Authentic Applied Science with Networked Augmented Realities</strong>." Journal of Science Education Technology 16(1): 31-45 [<a href="https://www.ericrosenbaum.com/s/rosenbaum-outbreak-JSET.pdf">PDF</a>]</p>
+        <p>Rosenbaum, E. (2005). "<strong>Friday's Lesson -- Molecular Self-Assembly.</strong>" In @Concord, Newsletter of the Concord Consortium. [<a href="http://www.concord.org/publications/newsletter/2005-fall/friday.html">link</a>]</p>
+      </div>
+    </section>
+
+    <section id="earlier-work" aria-label="Earlier work">
+      <article class="ew">
+        <h3>Scratch Spotify Extension</h3>
+        <div class="ew-body">
+          <div class="ew-text">
+            <p>In 2017 I used the <a href="http://scratchx.org/">Experimental Extension</a> system to connect <a href="https://scratch.mit.edu/">Scratch</a> to Spotify. You could play millions of songs from Spotify, remix them, and animate to the beat. The extension is no longer functional but you can view the <a href="https://ericrosenbaum.github.io/spotify-extension/">documentation</a>.</p>
+          </div>
+        </div>
+      </article>
+      <article class="ew">
+        <h3>Scratch Synth Extension</h3>
+        <div class="ew-body">
+          <div class="ew-text">
+            <p>In 2016 I used the <a href="http://scratchx.org/">Experimental Extension</a> system for <a href="https://scratch.mit.edu/">Scratch</a> to add blocks for synthesizing sound and tinkering with audio effects like echo and pan. The extension is no longer functional but you can view the <a href="http://ericrosenbaum.github.io/tone-synth-extension/">documentation</a>.</p>
+          </div>
+          <div class="ew-media"><img src="images/earlier-synth.jpg" alt="" loading="lazy"></div>
+        </div>
+      </article>
+      <article class="ew">
+        <h3>Scratch Jazz</h3>
+        <div class="ew-body">
+          <div class="ew-text">
+            <p>I proposed and lead the <a href="https://mathsciencemusic.org/#/project/scratch-jazz">Scratch Jazz</a> project, sponsored by the <a href="http://monkinstitute.org/">Thelonious Monk Institute of Jazz</a>, to help kids in the <a href="https://scratch.mit.edu/">Scratch</a> community combine coding and music. We added new musical instrument samples and music loops to the Scratch sound library, and created a new tutorial that shows Scratchers how to incorporate music into their projects. We also set up an online Scratch Design Studio, coinciding with International Jazz Day, that inspired hundreds of musical projects. These included musical puzzles and platform games, animated bands made up of musical bugs and aliens, melody generators, simulated instruments, sequencers, drum sets, dance parties, and lots more.</p>
+            <p>Scratch Jazz was part of the <a href="https://mathsciencemusic.org/">Math, Science, and Music</a> initiative from the Monk Institute, which sponsored several projects that developed educational resources for kindergarten through college level. I presented it at a press conference at the US Department of Education, where Legendary jazz pianist and chairman of the Monk Institute Herbie Hancock and US Secretary of Education John King Jr. announced the initiative.</p>
+            <p>Visit the <a href="https://mathsciencemusic.org/#/project/scratch-jazz">project page</a>.</p>
+          </div>
+        </div>
+      </article>
+      <article class="ew">
+        <h3>Motion Clock, Stillness Clock</h3>
+        <div class="ew-body">
+          <div class="ew-text">
+            <p>"Stillness Clock, Motion Clock", a collaboration with <a href="http://perspectum.com/">Seth Hunter</a>, explores the perception of time, in motion and in stillness. The slit-scanning technique is used to paint live video around a circle, mapping time onto space. The clock on the left responds to the motion of the viewer, leaving a jagged trace of activity over time. The clock on the right is active only when the scene is still, encouraging the viewer to watch in contemplative silence as their image slowly emerges. Does time pass more slowly when you are moving, or when you are still?</p>
+            <p>This piece was created at 'Processing Time,' a coding jam and competition. The participants were invited to use the <a href="https://processing.org/">Processing</a> programming language to create aesthetically pleasing displays of time. Our piece won the audience award, programmer prize and "fame" award. It was shown at the MIT Museum as part of the 2009 Boston CyberArts Festival</p>
+          </div>
+          <div class="ew-media"><img src="images/earlier-clock.jpg" alt="" loading="lazy"><img src="images/earlier-clock-montage.jpg" alt="" loading="lazy"></div>
+        </div>
+      </article>
+      <article class="ew">
+        <h3>Now Now Now</h3>
+        <div class="ew-body">
+          <div class="ew-text">
+            <p>(now (now (now))): Infinite Time Capsule is an installation I created in 2011 with <a href="https://tirl.org/">Charlie DeTar</a> for the Festival of Art Science and Technology, celebrating MIT's 150th anniversary. It is an interactive video piece that creates temporal echoes. The present is overlaid on layers of the past at time intervals from seconds to weeks.</p>
+          </div>
+        </div>
+      </article>
+    </section>
+
+    <section id="bio" aria-labelledby="bio-h">
+      <h2 id="bio-h">Bio</h2>
+      <div class="bio">
+        <p>I design for creative play!</p>
+        <p>My tools are all about bringing your imagination to life by helping you make things you care about. I love to see how using my tools can transform people's sense of what they can make and who they can become.</p>
+        <p>I am the Director of Scratch Lab at the <a href="https://scratch.mit.edu/">Scratch</a> Foundation, inventing new creative possibilities for the world’s largest online coding community for kids. I’m the co-inventor of the <a href="https://makeymakey.com">Makey Makey</a> invention kit. I’ve also worked with <a href="https://joylabz.com">Joylabz</a>, <a href="https://musiclab.chromeexperiments.com/">Google Creative Lab</a> and <a href="https://musedlab.org/">NYU Music Experience Design Lab</a>. In 2015, I completed my PhD at MIT Media Lab in the <a href="https://llk.media.mit.edu/">Lifelong Kindergarten group</a> with a dissertation entitled "Explorations in Musical Tinkering." Before my time at the Media Lab, I worked at <a href="http://education.mit.edu/">MIT Teacher Education Program</a>, creating learning games; <a href="https://concord.org/">Concord Consortium</a>, creating molecular dynamics simulations for kids; and <a href="http://sixredmarbles.com/">Six Red Marbles</a>, creating animations for music education. I hold a Master's in Technology in Education from Harvard Graduate School of Education, and a Bachelor's in Psychology and Mind/Brain/Behavior from Harvard College.</p>
+        <p>I enjoy playing the trombone with the <a href="http://oppositewebsite.com/">Opposite People</a>.</p>
+      </div>
+      <div class="bio-photos">
+        <img src="images/portrait.jpg" alt="Eric playing an instrument made from a fork, a spoon and a spring strapped to his arm" loading="lazy">
+        <img src="images/bio-2.jpg" alt="Eric smiling on a city street" loading="lazy">
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <ul class="social ">
+      <li><a href="http://www.facebook.com/10103179909078511" aria-label="Facebook"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 21v-7.5h2.5l.4-3h-2.9V8.6c0-.9.3-1.5 1.5-1.5h1.6V4.4c-.3 0-1.2-.1-2.3-.1-2.3 0-3.9 1.4-3.9 4v2.2H7.8v3h2.6V21z"/></svg></a></li>
+      <li><a href="https://www.flickr.com/people/ericrosenbaum/" aria-label="Flickr"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M12 2a10 10 0 100 20 10 10 0 000-20zM8.3 9.4a2.6 2.6 0 100 5.2 2.6 2.6 0 000-5.2zm7.4 0a2.6 2.6 0 100 5.2 2.6 2.6 0 000-5.2z"/></svg></a></li>
+      <li><a href="https://www.youtube.com/channel/UCigKQsaj4JSLRFsrskqlJWg" aria-label="YouTube"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M21.6 7.2a2.5 2.5 0 00-1.8-1.8C18.2 5 12 5 12 5s-6.2 0-7.8.4A2.5 2.5 0 002.4 7.2C2 8.8 2 12 2 12s0 3.2.4 4.8a2.5 2.5 0 001.8 1.8C5.8 19 12 19 12 19s6.2 0 7.8-.4a2.5 2.5 0 001.8-1.8c.4-1.6.4-4.8.4-4.8s0-3.2-.4-4.8zM10 15V9l5.2 3z"/></svg></a></li>
+      <li><a href="http://soundcloud.com/eric-rosenbaum" aria-label="SoundCloud"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 8.6V17h8.2a3.3 3.3 0 000-6.6c-.3 0-.6 0-.9.1A5 5 0 0011 8.6z"/><rect x="1.5" y="12.5" width="1.1" height="4.5" rx=".5"/><rect x="3.7" y="11" width="1.1" height="6" rx=".5"/><rect x="5.9" y="9.8" width="1.1" height="7.2" rx=".5"/><rect x="8.1" y="9.2" width="1.1" height="7.8" rx=".5"/></svg></a></li>
+      <li><a href="https://github.com/ericrosenbaum" aria-label="GitHub"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg></a></li>
+      <li><a href="https://medium.com/@eric.rosenbaum" aria-label="Medium"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12a5.2 5.2 0 1010.4 0A5.2 5.2 0 002 12zm11.3 0c0 2.7 1.2 4.9 2.6 4.9s2.6-2.2 2.6-4.9-1.2-4.9-2.6-4.9-2.6 2.2-2.6 4.9zm6.4 0c0 2.4.4 4.4 1 4.4s1-2 1-4.4-.4-4.4-1-4.4-1 2-1 4.4z"/></svg></a></li>
+      <li><a href="https://www.linkedin.com/in/eric-rosenbaum-107120/" aria-label="LinkedIn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3.3a2 2 0 110 4 2 2 0 010-4zM3.3 9h3.4v11H3.3zM9 9h3.2v1.5h.1c.5-.9 1.6-1.8 3.3-1.8 3.5 0 4.1 2.3 4.1 5.3V20h-3.4v-5.3c0-1.3 0-2.9-1.8-2.9s-2 1.4-2 2.8V20H9z"/></svg></a></li>
+    </ul>
+  </footer>
+</div>
+
+<script>
+(() => {
+  const SITE = 'https://www.ericrosenbaum.com/';
+
+  // Same order and titles as the Squarespace home page. Descriptions are
+  // from each project's page, trimmed to a sentence or two.
+  const PROJECTS = [
+    { name: 'Scratch Lab', slug: 'scratch-lab', tags: ['coding'],
+      desc: 'I direct Scratch Lab, where the Scratch team explores new creative possibilities and shares them with the world.' },
+    { name: 'Makey Makey', slug: 'makeymakey', tags: ['making', 'music'],
+      desc: 'An invention kit for everyone: a little circuit board that lets you turn anything into a computer key.' },
+    { name: 'Duet Instrument', slug: 'duet-instrument', tags: ['music', 'making'],
+      desc: 'A musical instrument built for two. If we make the same movement, we play the same melody.' },
+    { name: 'Coloring Cam', slug: 'coloring-cam', tags: ['art'],
+      desc: 'A coloring book that you color in with the camera.' },
+    { name: 'Giorgio Cam', slug: 'giorgio-cam', tags: ['music', 'art'],
+      desc: 'Take pictures of things around you, and it makes up song lyrics about them.' },
+    { name: 'Chrome Music Lab', slug: 'chrome-music-lab', tags: ['music', 'coding'],
+      desc: 'Web-based experiments that let you play with music and sound.' },
+    { name: 'Beetle Blocks', slug: 'beetle-blocks', tags: ['coding', 'making'],
+      desc: 'A graphical blocks-based programming environment for 3D design and fabrication.' },
+    { name: 'MK-1 Sampler', slug: 'mk1-sampler', tags: ['music', 'making'],
+      desc: 'A sampling synthesizer for Makey Makey, inspired by the classic Casio SK-1.' },
+    { name: 'MelodyMorph', slug: 'melodymorph', tags: ['music'],
+      desc: 'Drag notes onto the screen, with color for pitch and shape for timbre, then tap them to play.' },
+    { name: 'Musical Paintings', slug: 'musical-paintings', tags: ['music', 'art'],
+      desc: 'Playable graphical scores that you touch to play melodies and harmonies.' },
+    { name: 'Singing Fingers', slug: 'singing-fingers', tags: ['music', 'art'],
+      desc: 'Fingerpaint with sound. Touch the paint to play the sound again!' },
+    { name: 'Musical Gears', slug: 'musical-gears', tags: ['music', 'making'],
+      desc: 'A musical gears construction kit that lets you create complex rhythmic patterns.' },
+    { name: 'Echolaliator', slug: 'echolaliator', tags: ['music'],
+      desc: 'An improvisation system that listens as you play, and answers with a related phrase.' },
+    { name: 'Glowdoodle', slug: 'glowdoodle', tags: ['art'],
+      desc: 'Paint with light using your webcam, and see your painting appear in real time.' },
+    { name: 'Mmmtsss', slug: 'mmmtsss', tags: ['music'],
+      desc: "Free software for playful looping. It's an excuse to make mouth noises." },
+    { name: 'Scratch 4 Second Life', slug: 'scratch-4-second-life', tags: ['coding'],
+      desc: 'Program behaviors and interactivity in the virtual world of Second Life.' },
+  ];
+
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const grid = document.getElementById('grid');
+  grid.innerHTML = PROJECTS.map(p => `<li data-tags="${p.tags.join(' ')}">
+      <a class="project" href="${SITE}${p.slug}">
+        <span class="thumb"><img src="images/${p.slug}.jpg" alt="" loading="lazy"></span>
+        <span class="title">${esc(p.name)}</span>
+        <span class="desc">${esc(p.desc)}</span>
+      </a></li>`).join('');
+
+  let filter = 'all';
+  const buttons = document.querySelectorAll('.filters button');
+  function applyFilter() {
+    grid.querySelectorAll('li').forEach(li => {
+      li.hidden = filter !== 'all' && !li.dataset.tags.split(' ').includes(filter);
+    });
+    buttons.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.f === filter)));
+  }
+  buttons.forEach(b => b.addEventListener('click', () => { filter = b.dataset.f; applyFilter(); }));
+
+  // Highlight the nav link for the section in view, like the active page on Squarespace.
+  const links = [...document.querySelectorAll('nav.top a')];
+  const setActive = id => links.forEach(a => a.setAttribute('aria-current', String(a.hash === '#' + id)));
+  const sections = links.map(a => document.querySelector(a.hash));
+  function onScroll() {
+    const y = scrollY + innerHeight * 0.35;
+    let current = sections[0].id;
+    for (const s of sections) if (s.offsetTop <= y) current = s.id;
+    if (innerHeight + scrollY >= document.body.scrollHeight - 2) current = sections[sections.length - 1].id;
+    setActive(current);
+  }
+  addEventListener('scroll', onScroll, { passive: true });
+  onScroll();
+})();
+</script>
+</body>
+</html>

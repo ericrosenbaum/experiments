@@ -1,0 +1,871 @@
+// Echolaliator, looper version. Headphones on: every sound you make goes into
+// the bank, gets cut into notes, and is worked into a loop that never stops.
+//
+// The loop is six tracks of sixteenth-note cells (see pattern.js). The
+// scheduler reads the cells a moment before each step sounds, so anything
+// written ahead of the playhead is heard on this pass, not the next.
+import { createAudioIO } from '../shared/audio-io.js';
+import { Segmenter, rmsDb } from '../shared/segmenter.js';
+import { makePhrase, pitchColor } from '../shared/phrase.js';
+import { noteName, NOTE_NAMES } from '../analysis.js';
+import * as G from './pattern.js';
+
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+};
+const any = (a) => a[Math.floor(Math.random() * a.length)];
+const chance = (p) => Math.random() < p;
+
+// ---------- settings: every one of these is a button on screen ----------
+const CHOICES = [
+  { key: 'density', label: 'How busy', opts: ['Sparse', 'Medium', 'Busy'], redo: true },
+  { key: 'dynamics', label: 'Loud and soft', opts: ['Flat', 'Accents', 'Funky'], redo: true },
+  { key: 'swing', label: 'Swing', opts: ['Off', 'Light', 'Heavy'] },
+  { key: 'evolve', label: 'Changes by itself', opts: ['Never', 'Slowly', 'Often', 'Constantly'] },
+  { key: 'events', label: 'Events by itself', opts: ['Never', 'Sometimes', 'Often'] },
+  { key: 'fills', label: 'Big fill', opts: ['When I ask', 'Every 4 loops', 'Every 2 loops'] },
+  { key: 'gaps', label: 'Gap for you', opts: ['When I ask', 'Every 8 loops', 'Every 4 loops', 'Every 2 loops'] },
+  { key: 'scale', label: 'Scale', opts: Object.keys(G.SCALES) },
+  { key: 'bars', label: 'Loop length', opts: ['1 bar', '2 bars'] },
+];
+const SWITCHES = [
+  { key: 'bass', label: 'Bass' },
+  { key: 'chord', label: 'Chords' },
+  { key: 'lead', label: 'Melody' },
+  { key: 'bends', label: 'Pitch bends' },
+  { key: 'borrow', label: 'Borrow tunes I sing' },
+  { key: 'gate', label: 'Listen only in the gaps' },
+];
+const DEFAULTS = { threshold: -38, bpm: 96, density: 1, dynamics: 2, swing: 0, evolve: 2, events: 1, fills: 2, gaps: 2, gate: true, scale: 0, bars: 1, bass: true, chord: true, lead: true, bends: true, borrow: true };
+const STORE = 'echolaliator-looper-v1';
+// A chord is one sound layered at several pitches, so that sound has to have
+// a held note in it: a fifth of a second or more, mostly pitched, not
+// wandering far. Whatever comes just before and after the held part is
+// played too, so chords can be a little strange.
+const chordable = (c) => !!c.held && c.held.dur >= 0.2 && c.held.solid >= 0.7 && c.held.wobble <= 0.6;
+const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem(STORE) || '{}'));
+const save = () => localStorage.setItem(STORE, JSON.stringify(S));
+const SWING = [0, 0.16, 0.33]; // how late the off sixteenths are, in steps
+const EVOLVE_BARS = [0, 8, 2, 1]; // bars between changes
+const EVENT_REST = [0, 8, 4]; // bars with no event after one ends
+const EVENT_ODDS = [0, 0.2, 0.45]; // after that, the chance of one starting on each bar
+const FILL_LOOPS = [0, 4, 2];
+const GAP_LOOPS = [0, 8, 4, 2];
+
+// ---------- state ----------
+const bank = [];
+const TRACKS = [
+  { id: 'kick', name: 'Kick', drum: true, h: 26 }, { id: 'snare', name: 'Snare', drum: true, h: 26 }, { id: 'hat', name: 'Hat', drum: true, h: 26 },
+  { id: 'bass', name: 'Bass', h: 34 }, { id: 'chord', name: 'Chords', h: 42 }, { id: 'lead', name: 'Melody', h: 58 },
+].map((t) => ({ ...t, sounds: [], cells: [], once: new Map(), mute: false, shift: 0, flash: 0 }));
+const T = Object.fromEntries(TRACKS.map((t) => [t.id, t]));
+let steps = 16 * (S.bars + 1), harmony = null, keyPc = null, tempoTouched = false;
+let playing = false, listening = false, nextStep = 0, nextTime = 0, barCount = 0, timer = null;
+const played = []; // { n, t }: which step sounds when, for drawing the playhead
+let seg = null, levelDb = -100, selected = null;
+
+const io = createAudioIO({ headphones: true, onChunk });
+const scale = () => G.SCALES[Object.keys(G.SCALES)[S.scale]];
+const feel = () => ({ density: S.density, dynamics: S.dynamics });
+const stepDur = () => 60 / S.bpm / 4;
+const pool = () => bank.flatMap((p) => p.cuts);
+const enabled = (t) => t.drum || S[t.id];
+const live = (t) => enabled(t) && !t.mute && t.sounds.length > 0; // can be heard
+
+// ---------- the news line: what it just did ----------
+function say(text) {
+  const li = el('li', '', text);
+  $('news').prepend(li);
+  while ($('news').children.length > 3) $('news').lastChild.remove();
+}
+const num = (p) => 'sound ' + p.id;
+const NO_CHORD = 'No chords yet: they need a sound with a note in it held for a fifth of a second or more.';
+const the = (t, verb = true) => `the ${t.name.toLowerCase()}${verb ? (t.id === 'chord' ? ' are' : ' is') : ''}`;
+
+// ---------- casting: which sound plays which part ----------
+// Ranked best first for a role. Kick wants the darkest attack, hat the
+// brightest, snare the noisiest; bass, chords and melody want a clear pitch.
+function ranked(role, cuts) {
+  const score = {
+    kick: (c) => c.centroid,
+    hat: (c) => -c.centroid,
+    snare: (c) => -c.flat,
+    bass: (c) => (c.pitch != null ? c.pitch : 200 + c.centroid / 100),
+    chord: (c) => -c.held.dur, // only ever given held notes; longest first
+    lead: (c) => (c.pitch != null ? -Math.min(c.dur, 0.5) : 2),
+  }[role];
+  return [...cuts].sort((a, b) => score(a) - score(b));
+}
+function cast(t, from = pool(), fresh = false) {
+  if (t.id === 'chord') {
+    from = from.filter(chordable);
+    if (!from.length && !t.sounds.every(chordable)) t.sounds = []; // nothing fit for chords: they wait
+  }
+  if (!from.length) return;
+  let r = ranked(t.id, from);
+  if (fresh && r.length > 1) r = r.filter((c) => c !== t.sounds[0]);
+  const top = r.slice(0, Math.max(1, Math.ceil(r.length / 4)));
+  voice(t, any(top), top);
+}
+// Give a part its sound, plus up to three more pieces to vary it with:
+//   drums    the next best for the part; they play the quiet hits
+//   bass, melody   other pitched pieces of the same recording (each note is
+//            played by the piece nearest it in pitch), or, for a recording
+//            with no clear pitch, its other pieces, taken in turn
+function voice(t, main, top = []) {
+  let more = [];
+  if (t.drum) more = top.filter((c) => c !== main);
+  else if (t.id !== 'chord') more = main.phrase.cuts.filter((c) => c !== main && c.dur >= 0.06 && (c.pitch != null) === (main.pitch != null));
+  t.sounds = [main, ...more.map((c) => [Math.random(), c]).sort((a, b) => a[0] - b[0]).slice(0, 3).map((x) => x[1])];
+  t.flash = performance.now();
+  tuneDrums();
+}
+// With few sounds to go round, the same one has to be kick, snare and hat:
+// then the kick plays it low and the hat plays it high.
+function tuneDrums() {
+  const k = T.kick.sounds[0], s = T.snare.sounds[0], h = T.hat.sounds[0];
+  T.kick.shift = k && (k === s || k === h || k.phrase === (s && s.phrase)) ? -12 : 0;
+  T.hat.shift = h && (h === s || h === k || h.phrase === (s && s.phrase)) ? 12 : 0;
+}
+function setKey(cut) {
+  if (keyPc != null || cut.pitch == null) return;
+  keyPc = ((Math.round(cut.pitch) % 12) + 12) % 12;
+  renderKey();
+}
+const renderKey = () => { $('key').textContent = keyPc == null ? 'Key: waiting for a sung or played note' : `Key: ${NOTE_NAMES[keyPc]} (from the first clear note you gave it)`; };
+
+// ---------- writing patterns ----------
+function write(t, how) {
+  const n = scale().length;
+  if (t.id === 'kick') t.cells = G.genKick(steps, feel());
+  else if (t.id === 'snare') t.cells = G.genSnare(steps, feel());
+  else if (t.id === 'hat') t.cells = G.genHat(steps, feel());
+  else if (t.id === 'bass') t.cells = G.genBass(steps, feel(), harmony, n);
+  else if (t.id === 'chord') t.cells = G.genChords(steps, feel(), harmony);
+  else if (how && how.tune) { t.cells = G.leadFromTune(how.tune, steps, stepDur(), keyMidi(60), scale()); t.tuneOf = how.from; }
+  else { t.cells = G.genLead(steps, feel(), harmony, n, S.bends); t.tuneOf = null; }
+  t.flash = performance.now();
+}
+function newHarmony() { harmony = G.genHarmony(steps, scale().length); }
+function newBeat() {
+  if (!bank.length) return;
+  cancel();
+  newHarmony();
+  for (const t of TRACKS) { cast(t); write(t); t.once.clear(); }
+  say('A whole new beat.');
+}
+
+// A new sound arrives: give it at least one part, and make sure it is heard
+// within a beat, on this pass of the loop.
+function integrate(p, again = false) {
+  if (ev && ev.late && !again) ev.late.push(p); // in a bridge: it is given a part again when the bridge ends
+  if (bank.length === 1 && !again) {
+    for (const c of p.cuts) setKey(c);
+    if (!tempoTouched && p.bpm && p.regularity > 0.9 && p.cuts.length >= 4) setTempo(Math.max(70, Math.min(150, p.bpm)));
+    newHarmony();
+    for (const t of TRACKS) { cast(t); write(t); }
+    say(p.cuts.length > 1 ? `Sound 1 has ${p.cuts.length} notes in it. They are now the whole band.` : 'Sound 1 is now the whole band: low for the kick, high for the hat.');
+    if (!playing) play();
+    return;
+  }
+  for (const c of p.cuts) setKey(c);
+  const got = [];
+  const give = (t, how) => { cast(t, p.cuts); if (how) write(t, how); soon(t); got.push(t.name.toLowerCase()); };
+  // the drum it suits best: where one of its notes beats the sound playing that part now
+  const fits = [T.kick, T.snare, T.hat].filter((t) => ranked(t.id, [...p.cuts, ...t.sounds])[0].phrase === p);
+  const pitched = p.cuts.filter((c) => c.pitch != null);
+  if (fits.length || !pitched.length) give(fits.length ? any(fits) : any([T.snare, T.hat, T.kick]));
+  if (pitched.length) {
+    const parts = [T.lead, T.bass, ...(p.cuts.some(chordable) ? [T.chord] : [])].filter(enabled);
+    // chords waiting for a sound get the first one that will do
+    const want = parts.includes(T.chord) && (!T.chord.sounds.length || chance(0.4)) ? T.chord : parts.length ? any(parts) : null;
+    if (want) give(want);
+  }
+  let extra = '';
+  if (p.tune && S.borrow && S.lead) {
+    // its tune, sometimes sung by a different sound
+    const voices = pool().filter((c) => c.pitch != null && c.phrase !== p);
+    if (voices.length && chance(0.6)) { voice(T.lead, any(voices)); extra = ` Its tune went to the melody, sung by ${num(T.lead.sounds[0].phrase)}.`; }
+    else { cast(T.lead, p.cuts); extra = ' Its tune went to the melody.'; }
+    write(T.lead, { tune: p.tune, from: p });
+    soon(T.lead);
+  }
+  if (!again) say(`${num(p)[0].toUpperCase() + num(p).slice(1)} is now the ${got.join(' and ')}.${extra}`);
+}
+
+// Make sure a track sounds within the next few steps: if nothing is written
+// there, drop in a single extra hit.
+function soon(t) {
+  if (!playing || !enabled(t) || t.mute) return;
+  if (ev && ev.join) ev.off.delete(t.id); // a part that was sitting out comes straight back
+  const quiet = ev && ev.off.has(t.id);
+  for (let n = nextStep; n < nextStep + 4; n++) if ((!quiet && t.cells[n % steps]) || t.once.has(n)) return;
+  const n = nextStep + (nextStep % 2), root = G.rootAt(harmony, n % steps);
+  t.once.set(n, { v: 0.9, len: 2, deg: root, degs: [root, root + 2, root + 4] });
+}
+
+// ---------- changing by itself ----------
+const CHANGES = [
+  { w: 3, name: 'drums', run() { const t = any([T.kick, T.snare, T.hat]); write(t); return `New ${t.name.toLowerCase()} pattern.`; } },
+  { w: 3, name: 'recast', ok: () => pool().length > 2, run() {
+    const t = any(TRACKS.filter((x) => enabled(x) && x.sounds.length)), was = t.sounds[0];
+    cast(t, pool(), true);
+    return t.sounds[0] === was ? null : `T${the(t).slice(1)} now ${num(t.sounds[0].phrase)}.`;
+  } },
+  { w: 3, name: 'melody', ok: () => S.lead, run() {
+    const tunes = bank.filter((p) => p.tune && p !== T.lead.tuneOf);
+    if (S.borrow && tunes.length && chance(0.5)) {
+      const p = any(tunes), voices = pool().filter((c) => c.pitch != null && c.phrase !== p);
+      if (voices.length) voice(T.lead, any(voices));
+      write(T.lead, { tune: p.tune, from: p });
+      return `The melody borrowed the tune from ${num(p)}, sung by ${num(T.lead.sounds[0].phrase)}.`;
+    }
+    write(T.lead);
+    return 'A new melody.';
+  } },
+  { w: 2, name: 'chords', ok: () => S.chord || S.bass, run() {
+    newHarmony(); write(T.bass); write(T.chord);
+    return 'New chords, and a bass line to go with them.';
+  } },
+  { w: 1, name: 'bass', ok: () => S.bass, run() { write(T.bass); return 'New bass line.'; } },
+];
+function change() {
+  if (!bank.length) return;
+  const open = CHANGES.filter((c) => !c.ok || c.ok());
+  let r = Math.random() * open.reduce((a, c) => a + c.w, 0);
+  const c = open.find((x) => (r -= x.w) < 0);
+  const msg = c.run();
+  if (msg) say(msg);
+}
+// ---------- events: breakdown, drop-out, bridge, big fill, solo break, stop-time ----------
+// One event runs at a time. It is a list of things to do at given steps
+// (`acts`, which the scheduler runs as it reaches them) and a set of parts
+// whose written pattern is silent meanwhile (`off`). Notes an event adds go
+// into a track's `once`, which always sounds. An event ends when it has no
+// acts left.
+let ev = null, loopCount = 0, idle = 0, lastEvent = '';
+const history = []; // loops as they were, for the bridge to go back to
+const ALL = () => new Set(TRACKS.map((t) => t.id));
+const nextLoop = () => Math.ceil(nextStep / steps) * steps; // the next step a loop starts on (maybe this one)
+const listed = (ts) => ts.map((t) => the(t, false)).join(' and ');
+const cap = (text) => text[0].toUpperCase() + text.slice(1);
+const mix = (a) => a.map((x) => [Math.random(), x]).sort((x, y) => x[0] - y[0]).map((x) => x[1]);
+
+function begin(e) {
+  cancel();
+  ev = { off: new Set(), acts: [], cutAt: 0, ...e };
+  if (e.name !== 'fill') lastEvent = e.name;
+}
+function at(step, run) {
+  ev.acts.push({ at: step, run });
+  ev.acts.sort((a, b) => a.at - b.at);
+}
+function runActs() {
+  while (ev && ev.acts.length && ev.acts[0].at <= nextStep) {
+    const e = ev;
+    e.acts.shift().run(e);
+    if (ev === e && !e.acts.length) { ev = null; if (e.name !== 'fill') idle = 0; }
+  }
+}
+// Stop an event part-way: take back the notes it added and anything it swapped.
+function cancel() {
+  if (!ev) return;
+  const e = ev;
+  ev = null;
+  for (const t of TRACKS) for (const [n, c] of t.once) if (c.ev) t.once.delete(n);
+  if (e.undo) e.undo();
+}
+
+// Down to one or two parts for a couple of loops, then one part back per loop.
+function breakdown(asked) {
+  const act = TRACKS.filter(live);
+  if (act.length < (asked ? 2 : 3)) return 'A breakdown needs more parts playing.';
+  const bases = [['kick'], ['kick'], ['kick'], ['kick', 'snare'], ['kick', 'snare'], ['kick', 'hat'], ['kick', 'bass'], ['bass'], ['hat', 'bass'], ['snare', 'hat'], ['chord'], ['hat', 'lead']]
+    .map((ids) => ids.map((id) => T[id])).filter((b) => b.every(live) && b.length < act.length);
+  const base = bases.length ? any(bases) : [any(act)];
+  const rest = act.filter((t) => !base.includes(t)).map((t, i) => [i + Math.random() * 2.5, t]).sort((a, b) => a[0] - b[0]).map((x) => x[1]); // roughly drums first
+  const hold = steps === 16 ? any([2, 2, 4]) : 2, B = nextLoop();
+  begin({ name: 'breakdown', join: true });
+  at(B, (e) => {
+    e.off = new Set(TRACKS.filter((t) => !base.includes(t)).map((t) => t.id));
+    say(`Breakdown: only ${listed(base)} for ${hold} loops, then one part comes back each loop.`);
+  });
+  const back = (e) => {
+    const waiting = rest.filter((t) => e.off.has(t.id) && live(t));
+    if (waiting.length > 1) {
+      e.off.delete(waiting[0].id);
+      waiting[0].flash = performance.now();
+      say(`Back in: ${the(waiting[0], false)}.`);
+      at(nextStep + steps, back);
+    } else say(waiting.length ? `Back in: ${the(waiting[0], false)}. Everyone is playing again.` : 'Everyone is playing again.');
+  };
+  at(B + hold * steps, back);
+}
+
+// One or two parts sit out for a few loops.
+function dropout(asked) {
+  const act = TRACKS.filter(live);
+  if (act.length < (asked ? 2 : 3)) return 'Dropping a part out needs more parts playing.';
+  const out = mix(act).slice(0, act.length >= 5 ? any([1, 2, 2]) : 1);
+  const loops = any(steps === 16 ? [2, 2, 3, 4] : [2, 2, 3]), B = nextLoop(), s = out.length === 1 && out[0].id !== 'chord';
+  begin({ name: 'dropout', join: true });
+  at(B, (e) => { e.off = new Set(out.map((t) => t.id)); say(`${cap(listed(out))} drop${s ? 's' : ''} out for ${loops} loops.`); });
+  at(B + loops * steps, (e) => { const still = out.filter((t) => e.off.has(t.id)); if (still.length) say(`${cap(listed(still))} ${s ? 'is' : 'are'} back.`); });
+}
+
+// The loop as it is now, to come back to.
+function snap() {
+  return { at: loopCount, harmony, tracks: TRACKS.map((t) => ({ sounds: [...t.sounds], cells: t.cells.map((c) => c && { ...c }), tuneOf: t.tuneOf })) };
+}
+const signature = () => JSON.stringify(TRACKS.map((t) => [t.sounds.map((c) => c.phrase.id + '.' + c.index), t.cells]));
+function restore(sn) {
+  harmony = sn.harmony;
+  TRACKS.forEach((t, i) => {
+    const k = sn.tracks[i];
+    t.cells = k.cells.map((c) => c && { ...c });
+    t.sounds = k.sounds.filter((c) => bank.includes(c.phrase)); // a sound may have been thrown away since
+    t.tuneOf = k.tuneOf;
+    t.flash = performance.now();
+    if (!t.sounds.length) cast(t);
+  });
+  tuneDrums();
+}
+// Called as each loop starts, outside events: keep the loop if it is new.
+function remember() {
+  const sig = signature();
+  if (history.length && history[history.length - 1].sig === sig) return;
+  const i = history.findIndex((h) => h.sig === sig);
+  if (i >= 0) history.splice(i, 1);
+  history.push({ ...snap(), sig });
+  if (history.length > 32) history.shift();
+}
+// An earlier loop that is quite unlike this one: other sounds on at least two
+// parts, or as much difference again in the patterns.
+function earlier() {
+  const now = TRACKS.map((t) => JSON.stringify(t.cells));
+  const scored = history.map((h) => {
+    let score = 0;
+    TRACKS.forEach((t, i) => {
+      const k = h.tracks[i];
+      if (!live(t) || !k.sounds.length || !bank.includes(k.sounds[0].phrase)) return;
+      if (k.sounds[0] !== t.sounds[0]) score += 2;
+      else if (JSON.stringify(k.cells) !== now[i]) score += 1;
+    });
+    return { h, score };
+  }).filter((x) => x.score >= 4).sort((a, b) => b.score - a.score);
+  return scored.length ? any(scored.slice(0, 3)).h : null;
+}
+// Two or four loops of something else, then straight back.
+function bridge(asked) {
+  const old = earlier();
+  if (!asked && (!old || TRACKS.filter(live).length < 4)) return 'Nothing to make a bridge from yet.';
+  const loops = any([2, 2, 4]), B = nextLoop();
+  begin({ name: 'bridge', late: [], main: null });
+  const home = (e) => {
+    if (!e.main) return;
+    restore(e.main);
+    for (const p of e.late) if (bank.includes(p)) integrate(p, true); // sounds that arrived during the bridge
+  };
+  const e0 = ev;
+  e0.undo = () => home(e0); // if it is cut short
+  at(B, (e) => {
+    e.main = snap();
+    if (old) {
+      restore(old);
+      const ago = loopCount - old.at;
+      say(`Bridge: ${loops} loops of how it sounded ${ago} loop${ago === 1 ? '' : 's'} ago, then straight back.`);
+    } else {
+      newHarmony();
+      for (const t of TRACKS) { cast(t, pool(), true); write(t); }
+      say(`Bridge: nothing different enough to go back to yet, so ${loops} loops of something new, then straight back.`);
+    }
+  });
+  at(B + loops * steps, (e) => { home(e); say('Back from the bridge.'); });
+}
+
+// The last beat or two of the loop: a couple of parts play something fast
+// together and the rest get out of the way.
+function bigFill(asked) {
+  const act = TRACKS.filter(live);
+  if (!act.length) return 'Nothing is playing to fill with.';
+  const len = any(steps === 16 ? [4, 4, 8] : [4, 8, 8]);
+  let end = nextLoop();
+  while (end - len <= nextStep) end += steps; // too late for this pass: end the next one
+  const a = live(T.snare) && chance(0.7) ? T.snare : any(act), others = act.filter((t) => t !== a);
+  const pair = others.length ? [a, any(others)] : [a], from = end - len;
+  const parts = G.genFill(len, pair.map((t) => t.id), harmony, steps, scale().length);
+  begin({ name: 'fill', cutAt: from });
+  for (const t of pair) for (const [i, cell] of parts[t.id]) t.once.set(from + i, { ...cell, ev: true });
+  at(from, (e) => { e.off = ALL(); });
+  at(end, () => {});
+  if (asked) say(`A fill from ${listed(pair)} to end the loop.`);
+}
+
+// The melody improvises for a few loops, alone or over one drum.
+function solo() {
+  if (!live(T.lead)) return 'A solo break needs the melody switched on, with a sound to play.';
+  const loops = steps === 16 ? any([2, 4, 4]) : 2, total = loops * steps, B = nextLoop();
+  const drums = [T.hat, T.kick, T.snare].filter(live), over = drums.length && chance(0.55) ? any(drums) : null;
+  begin({ name: 'solo' });
+  for (const [o, cell] of G.genSolo(total, harmony, steps, scale().length, S.bends)) T.lead.once.set(B + o, { ...cell, ev: true });
+  at(B, (e) => {
+    e.off = ALL();
+    if (over) e.off.delete(over.id);
+    T.lead.flash = performance.now();
+    say(`Solo break: the melody improvises for ${loops} loops, ${over ? `over ${the(over, false)}` : 'alone'}.`);
+  });
+  at(B + total, () => say('The band is back.'));
+}
+
+// Stop-time: the band stops short and leaves the end of the loop empty for
+// you. Either the last beat goes silent, or there is one hit and then two
+// beats (or a whole bar) of silence.
+function stopTime(asked) {
+  const act = TRACKS.filter(live);
+  if (!act.length) return 'Nothing is playing to stop.';
+  const kind = any(S.gate ? ['beat', 'hit', 'hit', 'bar', 'bar'] : ['beat', 'beat', 'hit', 'hit', 'hit', 'bar']), span = { beat: 4, hit: 8, bar: 16 }[kind], loops = chance(0.4) ? 2 : 1;
+  let from = Math.floor(nextStep / steps) * steps + steps - span;
+  while (from <= nextStep) from += steps;
+  const gaps = Array.from({ length: loops }, (_, i) => ({ from: from + i * steps, to: from + i * steps + span }));
+  begin({ name: 'stoptime', cutAt: from, gap: gaps[0] });
+  gaps.forEach((gap, i) => {
+    if (kind !== 'beat') for (const t of act) {
+      const root = G.rootAt(harmony, gap.from % steps);
+      t.once.set(gap.from, { v: t.id === 'hat' ? 0.9 : 1, len: 2, deg: t.id === 'lead' ? root + scale().length : root, degs: [root, root + 2, root + 4], ev: true });
+    }
+    at(gap.from, (e) => {
+      e.off = ALL();
+      const late = io.roundTripGuess(), sd = stepDur(); // what it plays reaches the microphone's clock this much later
+      hearing = { t0: nextTime + late + (kind === 'beat' ? 0 : 1.5 * sd), t1: nextTime + late + span * sd };
+    });
+    at(gap.to, (e) => { e.off = new Set(); const next = gaps[i + 1]; if (next) { e.gap = next; e.cutAt = next.from; } });
+  });
+  const what = { beat: 'the last beat of the loop is left empty for you', hit: 'a hit, then two beats of silence for you', bar: 'a hit, then a whole bar of silence for you' }[kind];
+  if (asked || !GAP_LOOPS[S.gaps]) say(`Stop-time: ${what}${loops > 1 ? ', twice' : ''}.`);
+}
+
+const EVENTS = [
+  { id: 'breakdown', label: 'Breakdown', w: 3, run: breakdown, what: 'Down to one or two parts for a couple of loops, then one part back per loop' },
+  { id: 'dropout', label: 'Drop out', w: 3, run: dropout, what: 'One or two parts sit out for a few loops' },
+  { id: 'bridge', label: 'Bridge', w: 2, run: bridge, what: 'Two or four loops of how it sounded a while ago, then straight back' },
+  { id: 'fill', label: 'Big fill', w: 0, run: bigFill, what: 'Two parts play something fast to end the loop; the rest get out of the way' },
+  { id: 'solo', label: 'Solo break', w: 2, run: solo, what: 'The melody improvises for a few loops, alone or over one drum' },
+  { id: 'stoptime', label: 'Stop-time', w: 3, run: stopTime, what: 'The end of the loop is left silent for you to fill' },
+];
+// As each loop starts: maybe begin an event, or the regular fill.
+function onLoop() {
+  loopCount++;
+  if (ev) return;
+  remember();
+  idle++;
+  const bars = steps / 16;
+  if (GAP_LOOPS[S.gaps] && loopCount % GAP_LOOPS[S.gaps] === 0) { stopTime(false); return; }
+  if (S.events && idle * bars > EVENT_REST[S.events] && chance(Math.min(0.9, EVENT_ODDS[S.events] * bars))) {
+    const open = mix(EVENTS.filter((e) => e.w && e.id !== lastEvent));
+    let r = Math.random() * open.reduce((a, e) => a + e.w, 0);
+    const first = open.findIndex((e) => (r -= e.w) < 0);
+    for (const e of [open[first], ...open]) { e.run(false); if (ev) return; } // one that cannot happen now says so and the next is tried
+  }
+  if (FILL_LOOPS[S.fills] && loopCount % FILL_LOOPS[S.fills] === 0) bigFill(false);
+}
+
+// ---------- the scheduler ----------
+function play() {
+  if (!bank.length) return;
+  io.ensure();
+  playing = true;
+  nextStep = 0; barCount = 0; loopCount = 0; idle = 0; played.length = 0;
+  nextTime = io.ctx.currentTime + 0.08;
+  timer = setInterval(pump, 25);
+  pump();
+  renderTransport();
+}
+function stop() {
+  cancel();
+  hearing = null;
+  playing = false;
+  clearInterval(timer);
+  io.stopAll();
+  for (const t of TRACKS) t.once.clear();
+  renderTransport();
+}
+function pump() {
+  const ahead = io.ctx.currentTime + 0.12;
+  while (nextTime < ahead) {
+    const s = nextStep % steps;
+    runActs();
+    if (s === 0) { onLoop(); runActs(); }
+    if (s % 16 === 0) onBar();
+    const when = nextTime + (s % 2 ? SWING[S.swing] * stepDur() : 0);
+    for (const t of TRACKS) {
+      const cell = t.once.get(nextStep) || (ev && ev.off.has(t.id) ? null : t.cells[s]);
+      t.once.delete(nextStep);
+      if (cell && live(t)) sound(t, cell, when, nextStep);
+    }
+    played.push({ n: nextStep, t: nextTime });
+    if (played.length > 64) played.shift();
+    nextStep++;
+    nextTime += stepDur();
+  }
+}
+function onBar() {
+  barCount++;
+  const every = EVOLVE_BARS[S.evolve];
+  if (every && barCount > 2 && barCount % every === 0 && !(ev && ev.name !== 'fill')) change();
+}
+
+// The key note, in the octave nearest to a given pitch.
+const keyMidi = (near) => (keyPc == null ? near : near + ((((keyPc - near) % 12) + 18) % 12) - 6);
+function sound(t, cell, when, n) {
+  const sd = stepDur();
+  if (cell.then) { // two notes in one step
+    sound(t, { ...cell, then: null, len: 0.5 }, when, n);
+    sound(t, { ...cell, ...cell.then, then: null, len: 0.5 }, when + sd / 2, n);
+    return;
+  }
+  const room = ev && ev.cutAt > n ? (ev.cutAt - n) * sd : Infinity; // nothing rings on into a silence that is coming
+  if (t.drum) {
+    const c = cell.cut || (cell.v < 0.5 && t.sounds.length > 1 ? t.sounds[1 + ((n % steps) % (t.sounds.length - 1))] : t.sounds[0]), rate = 2 ** (t.shift / 12); // quiet hits use the other pieces
+    const max = t.id === 'hat' ? 0.09 : t.id === 'kick' ? 0.3 : 0.22;
+    io.play({ buffer: c.phrase.buffer, when, offset: c.t, dur: Math.min(c.dur / rate, max, room), gain: c.gain * cell.v ** 1.6 * (t.id === 'hat' ? 0.5 : 0.9), rate, decay: true });
+    return;
+  }
+  const degs = t.id === 'chord' ? cell.degs : [cell.deg];
+  degs.forEach((deg, i) => {
+    const main = cell.cut || t.sounds[0]; // a chord is always one sound, layered
+    // an unpitched sound is treated as if it were the key note
+    const base = main.pitch != null ? main.pitch : keyMidi(60);
+    let target = keyMidi(base) + G.degToSemis(scale(), deg) + (cell.semi || 0);
+    if (t.id === 'bass') target -= base > 52 ? 12 : 0;
+    if (t.id === 'chord') while (target - base > 9) target -= 12; // keep chords close to the sound's own pitch
+    let c = main;
+    if (!cell.cut && t.id !== 'chord' && t.sounds.length > 1) {
+      if (main.pitch != null) c = t.sounds.reduce((best, x) => (Math.abs(x.pitch - target) < Math.abs(best.pitch - target) ? x : best)); // the piece that needs the least shifting
+      else c = t.sounds[t.cells.slice(0, n % steps).filter(Boolean).length % t.sounds.length]; // its pieces in turn, the same each time round
+    }
+    const own = c.pitch != null ? c.pitch : keyMidi(60);
+    const rate = Math.max(0.25, Math.min(4, 2 ** ((target - own) / 12)));
+    // a chord plays its held note with a little of whatever comes before and after it
+    const from = t.id === 'chord' ? Math.max(c.t, c.held.t - 0.12) : c.t, end = t.id === 'chord' ? c.held.t + c.held.dur + 0.2 : c.t + c.dur;
+    io.play({
+      buffer: c.phrase.buffer, when, offset: from, rate,
+      dur: Math.min((end - from) / rate, cell.len * sd * (t.id === 'chord' ? 1.6 : 1.05), room),
+      gain: c.gain * cell.v ** 1.6 * (t.id === 'chord' ? 0.4 : t.id === 'bass' ? 0.9 : 0.75),
+      scoop: S.bends ? cell.scoop : 0, fall: S.bends ? cell.fall : 0,
+    });
+  });
+}
+function setTempo(bpm) {
+  S.bpm = Math.max(50, Math.min(180, Math.round(bpm)));
+  save();
+  $('tempo').value = S.bpm;
+  $('tempoOut').textContent = S.bpm;
+}
+
+// ---------- the microphone ----------
+// While the loop plays it listens only in the silences it leaves (unless
+// "Listen only in the gaps" is off). `hearing` is the silence now or next, in
+// audio-clock time as the microphone sees it.
+let hearing = null;
+const loopDur = () => steps * stepDur();
+const openAt = (t) => !playing || !S.gate || (!!hearing && t >= hearing.t0 && t <= hearing.t1);
+function onChunk(chunk, t) {
+  levelDb = rmsDb(chunk);
+  if (openAt(t)) seg.feed(chunk, levelDb, t);
+  else if (seg.active && hearing && t <= hearing.t1 + 0.15) seg.feed(chunk, levelDb, t); // a moment to finish
+  else if (seg.active) seg.finish(); // the band is back: whatever was being recorded ends here
+  else seg.pre.length = 0;
+}
+function onPhrase(samples) {
+  const p = makePhrase(samples, io.sr, io.ctx, { fine: true });
+  bank.push(p);
+  if (bank.length > 24) remove(bank.find((x) => x !== p && !TRACKS.some((t) => t.sounds.some((c) => c.phrase === x))) || bank[0], true);
+  integrate(p);
+  renderBank();
+  $('hero').hidden = true;
+}
+async function listen(on) {
+  if (on) {
+    io.ensure();
+    try { await io.openMic(); } catch (err) { say('Could not open the microphone: ' + err.message); return; }
+    if (!seg) seg = new Segmenter(io.sr, () => ({ threshold: S.threshold, pause: 0.3, minDur: 0.06, minLoud: 6, maxDur: loopDur() }), onPhrase);
+  } else { io.closeMic(); if (seg) seg.reset(); levelDb = -100; }
+  listening = on;
+  renderTransport();
+}
+function remove(p, quiet) {
+  bank.splice(bank.indexOf(p), 1);
+  if (selected === p) selected = null;
+  if (!bank.length) { stop(); history.length = 0; for (const t of TRACKS) { t.sounds = []; t.cells = []; } keyPc = null; renderKey(); $('hero').hidden = false; }
+  else for (const t of TRACKS) if (t.sounds.some((c) => c.phrase === p)) { t.sounds = []; cast(t); }
+  if (!quiet) renderBank();
+}
+
+// ---------- the bank on screen ----------
+function chipWave(p) {
+  const c = el('canvas'), w = 84, h = 34, dpr = Math.min(2, devicePixelRatio || 1);
+  c.width = w * dpr; c.height = h * dpr; c.style.width = w + 'px'; c.style.height = h + 'px';
+  const g = c.getContext('2d');
+  g.scale(dpr, dpr);
+  const bw = w / p.bars.length;
+  p.bars.forEach((b, i) => {
+    const bh = Math.max(2, b.a * (h - 4));
+    g.fillStyle = b.m != null ? pitchColor(b.m + 12) : '#8E97A8';
+    g.fillRect(i * bw, (h - bh) / 2, Math.max(1, bw - 0.5), bh);
+  });
+  g.fillStyle = 'rgba(255,255,255,0.75)'; // where it was cut into notes
+  for (const cut of p.cuts.slice(1)) g.fillRect((cut.t / p.duration) * w, 0, 1, h);
+  return c;
+}
+const hue = (p, l = 64) => `hsl(${p.hue} 72% ${l}%)`;
+function renderBank() {
+  $('bankEmpty').hidden = bank.length > 0;
+  $('bank').replaceChildren(...bank.map((p) => {
+    const b = el('button', 'chip' + (p === selected ? ' on' : ''));
+    b.style.setProperty('--hue', hue(p));
+    b.append(el('b', '', p.id), p.wave || (p.wave = chipWave(p)));
+    b.setAttribute('aria-label', `Sound ${p.id}, ${p.duration.toFixed(1)} seconds, ${p.cuts.length} notes`);
+    b.setAttribute('aria-pressed', p === selected);
+    if (heard && heard.p === p) { b.classList.add('playing'); b.style.setProperty('--dur', p.duration + 's'); b.style.setProperty('--at', -(io.ctx.currentTime - heard.t0) + 's'); }
+    b.onclick = () => {
+      if (stopped === p) { renderBank(); return; } // the tap that stopped it
+      selected = selected === p ? null : p;
+      if (selected) audition(p);
+      renderBank();
+    };
+    return b;
+  }));
+  $('bank').scrollLeft = selected ? $('bank').scrollLeft : $('bank').scrollWidth;
+  const p = selected;
+  $('picked').hidden = !p;
+  if (!p) return;
+  const pitches = [...new Set(p.cuts.filter((c) => c.pitch != null).map((c) => noteName(c.pitch)))];
+  $('pickedInfo').textContent = `Sound ${p.id}: ${p.duration.toFixed(1)} s, ${p.cuts.length} note${p.cuts.length === 1 ? '' : 's'}` + (pitches.length ? `, ${pitches.slice(0, 5).join(' ')}` : ', no clear pitch') + (p.tune ? ', has a tune' : '');
+  $('roles').replaceChildren(...TRACKS.map((t) => {
+    const on = t.sounds.some((c) => c.phrase === p), b = el('button', on ? 'on' : '', t.name);
+    b.setAttribute('aria-pressed', on);
+    if (t.id === 'chord' && !p.cuts.some(chordable)) { b.disabled = true; b.title = 'Chords need a steady held note'; }
+    b.onclick = () => { cast(t, p.cuts); soon(t); say(`You made sound ${p.id} the ${t.name.toLowerCase()}.`); renderBank(); };
+    return b;
+  }));
+}
+// Hearing one sound on its own. Any tap or key anywhere stops it.
+let heard = null, stopped = null;
+function audition(p) {
+  io.ensure();
+  hush();
+  const t0 = io.ctx.currentTime + 0.02;
+  const src = io.play({ buffer: p.buffer, when: t0, dur: p.duration, gain: Math.min(3, 0.45 / Math.max(0.05, ...p.cuts.map((c) => c.peak))) });
+  const mine = heard = { p, src, t0 };
+  src.addEventListener('ended', () => { if (heard === mine) { heard = null; unlight(); } });
+}
+function hush() {
+  stopped = heard ? heard.p : null;
+  if (!heard) return;
+  const h = heard;
+  heard = null;
+  try { h.src.stop(); } catch {}
+  unlight();
+}
+const unlight = () => { for (const b of document.querySelectorAll('.chip.playing')) b.classList.remove('playing'); };
+document.addEventListener('pointerdown', hush, true);
+document.addEventListener('keydown', hush, true);
+
+// ---------- the grid ----------
+// Drawn on a canvas every frame. Columns are sixteenth notes; a cell's colour
+// is the sound it plays, its height (drums) or opacity is how loud, and in
+// the bass, chord and melody rows its height on the row is its pitch.
+const grid = $('grid'), g2 = grid.getContext('2d');
+const LABEL = 62, DICE = 34, GAP = 5;
+let layout = null;
+function measure() {
+  const w = grid.clientWidth, dpr = Math.min(2, devicePixelRatio || 1);
+  let y = 0;
+  const rows = TRACKS.map((t) => { const r = { t, y, h: t.h }; y += t.h + GAP; return r; });
+  const h = y - GAP;
+  if (grid.width !== Math.round(w * dpr) || grid.height !== Math.round(h * dpr)) { grid.width = Math.round(w * dpr); grid.height = Math.round(h * dpr); grid.style.height = h + 'px'; }
+  layout = { w, h, dpr, rows, x0: LABEL, cw: (w - LABEL - DICE) / steps };
+}
+function draw() {
+  measure();
+  const { w, rows, x0, cw, dpr } = layout, g = g2, now = performance.now();
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, layout.h);
+  let col = -1, abs = -1;
+  if (playing) { const t = io.ctx.currentTime; for (const p of played) if (p.t <= t) { col = p.n % steps; abs = p.n; } }
+  g.textBaseline = 'middle';
+  for (const { t, y, h } of rows) {
+    const off = !enabled(t) || t.mute, resting = !!ev && ev.off.has(t.id);
+    g.globalAlpha = off ? 0.35 : 1;
+    for (let s = 0; s < steps; s++) {
+      g.fillStyle = s === col ? '#3A4254' : s % 8 < 4 ? '#1C212B' : '#232936';
+      g.fillRect(x0 + s * cw + (s % 16 === 0 && s ? 2 : 0.5), y, cw - (s % 16 === 0 && s ? 2.5 : 1), h);
+    }
+    // label: name, and the colour of the sound it plays
+    g.font = '600 12px Inter, system-ui, sans-serif';
+    g.fillStyle = now - t.flash < 1200 ? '#FFD479' : '#C9D0DD';
+    g.textAlign = 'left';
+    g.fillText(t.name, 0, y + h / 2 - 6);
+    t.sounds.forEach((c, i) => { g.fillStyle = hue(c.phrase); g.fillRect(i * 13, y + h / 2 + 4, 10, 6); });
+    g.fillStyle = '#8E97A8'; g.font = '11px Inter, system-ui, sans-serif';
+    if (off) g.fillText('off', t.sounds.length * 13 + 2, y + h / 2 + 7);
+    else if (!t.sounds.length && bank.length) { g.fillText('hold a', 0, y + h / 2 + 8); g.fillText('note', 0, y + h / 2 + 20); }
+        // cells
+    const all = t.cells.map((c, s) => [s, c]).filter((x) => x[1]);
+    for (const [n, c] of t.once) if (n >= abs && n - (abs - col) < steps && n - (abs - col) >= 0) all.push([n % steps, c, true]);
+    let lo = 0, hi = 4;
+    if (!t.drum) for (const [, c] of all) for (const d of c.degs || [c.deg]) { lo = Math.min(lo, d); hi = Math.max(hi, d); }
+    for (const [s, c, once] of all) {
+      const x = x0 + s * cw + 1.5, lit = s === col && !off, dim = off ? 0.25 : resting && !once ? 0.3 : 1;
+      g.globalAlpha = dim;
+      const colour = (cut) => (lit ? '#FFFFFF' : cut ? hue(cut.phrase) : '#8E97A8');
+      if (t.drum) {
+        const bh = Math.max(3, c.v * (h - 4));
+        g.fillStyle = colour(c.cut || t.sounds[0]);
+        g.fillRect(x, y + h - 2 - bh, Math.max(2, cw - 3), bh);
+      } else {
+        (c.degs || [c.deg]).forEach((d, i) => {
+          const cy = y + h - 5 - ((d - lo) / Math.max(1, hi - lo)) * (h - 10);
+          g.globalAlpha = dim * (0.35 + 0.65 * c.v);
+          g.fillStyle = colour(c.cut || t.sounds[0]);
+          g.fillRect(x, cy - 3, Math.max(3, Math.min(c.len, steps - s) * cw - 3), 6);
+          if (c.scoop || c.fall) { g.fillStyle = '#FFD479'; g.fillRect(c.scoop ? x : x + c.len * cw - 6, cy - 5, 3, 3); } // a bend
+        });
+        g.globalAlpha = dim;
+      }
+      if (once) { g.strokeStyle = '#FFD479'; g.lineWidth = 1; g.strokeRect(x - 1, y + 1, Math.max(4, cw - 1), h - 2); } // a one-off hit
+    }
+    // re-roll button
+    g.globalAlpha = 1;
+    g.strokeStyle = '#3A4254'; g.lineWidth = 1;
+    g.strokeRect(w - DICE + 6.5, y + h / 2 - 10.5, 21, 21);
+    g.fillStyle = '#C9D0DD';
+    for (const [dx, dy] of [[-5, -5], [5, 5], [0, 0], [5, -5], [-5, 5]]) g.fillRect(w - DICE + 17 + dx - 1.5, y + h / 2 + dy - 1.5, 3, 3);
+  }
+  // a silence left for you: marked from one loop before it starts
+  if (ev && ev.gap && abs >= ev.gap.from - steps && abs < ev.gap.to) {
+    const gx = x0 + (ev.gap.from % steps) * cw, gw = (ev.gap.to - ev.gap.from) * cw;
+    g.fillStyle = 'rgba(79, 208, 138, 0.13)'; g.fillRect(gx, 0, gw, layout.h);
+    g.strokeStyle = '#4FD08A'; g.lineWidth = 2; g.strokeRect(gx + 1, 1, gw - 2, layout.h - 2);
+  }
+}
+grid.addEventListener('click', (e) => {
+  if (!layout) return;
+  const r = grid.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  const row = layout.rows.find((q) => y >= q.y - GAP / 2 && y < q.y + q.h + GAP / 2);
+  if (!row || !bank.length) return;
+  const t = row.t;
+  if (x < LABEL) {
+    if (t.drum) t.mute = !t.mute; else { S[t.id] = !S[t.id]; save(); renderControls(); }
+  } else if (x > layout.w - DICE) {
+    cast(t, pool(), true); write(t); soon(t);
+    say(t.sounds.length ? `You re-rolled the ${t.name.toLowerCase()}: now ${num(t.sounds[0].phrase)}, with a new pattern.` : NO_CHORD);
+    renderBank();
+  } else {
+    const s = Math.max(0, Math.min(steps - 1, Math.floor((x - layout.x0) / layout.cw)));
+    // on the pitched rows a note covers several steps: tapping anywhere on it removes it
+    let at = s;
+    if (!t.drum) for (let k = s; k >= Math.max(0, s - 5); k--) if (t.cells[k] && k + t.cells[k].len > s) { at = k; break; }
+    if (t.cells[at]) t.cells[at] = null;
+    else { const root = G.rootAt(harmony, s); t.cells[s] = { v: 0.9, len: t.drum ? 1 : 2, deg: root, degs: [root, root + 2, root + 4] }; }
+  }
+});
+
+// ---------- controls ----------
+function renderControls() {
+  $('choices').replaceChildren(...CHOICES.map((c) => {
+    const row = el('div', 'choice'), group = el('div', 'seg');
+    row.append(el('span', 'lab', c.label), group);
+    group.setAttribute('role', 'group');
+    group.setAttribute('aria-label', c.label);
+    c.opts.forEach((name, i) => {
+      const b = el('button', S[c.key] === i ? 'on' : '', name);
+      b.setAttribute('aria-pressed', S[c.key] === i);
+      b.onclick = () => {
+        S[c.key] = i; save();
+        if (c.key === 'bars') resize();
+        if (c.redo && bank.length) { for (const t of TRACKS) write(t); say(`${c.label}: ${name.toLowerCase()}. Patterns rewritten.`); }
+        renderControls();
+      };
+      group.append(b);
+    });
+    return row;
+  }));
+  $('switches').replaceChildren(...SWITCHES.map((s) => {
+    const b = el('button', 'switch' + (S[s.key] ? ' on' : ''), s.label);
+    b.setAttribute('aria-pressed', S[s.key]);
+    b.onclick = () => {
+      S[s.key] = !S[s.key]; save();
+      if (s.key === 'bends' && S.bends && bank.length) write(T.lead);
+      if (T[s.key] && S[s.key]) soon(T[s.key]);
+      renderControls();
+    };
+    return b;
+  }));
+}
+function resize() {
+  const was = steps;
+  if (was !== 16 * (S.bars + 1)) { cancel(); history.length = 0; } // events and remembered loops are measured in the old length
+  steps = 16 * (S.bars + 1);
+  if (was === steps || !bank.length) return;
+  for (const t of TRACKS) { t.cells = steps > was ? [...t.cells, ...t.cells.map((c) => c && { ...c })] : t.cells.slice(0, steps); t.once.clear(); }
+  harmony = { ...harmony, seg: steps / harmony.prog.length };
+  nextStep = nextStep % steps; // keep the playhead where it is in the bar
+}
+function renderTransport() {
+  $('play').textContent = playing ? 'Stop' : 'Play';
+  $('play').classList.toggle('on', playing);
+  $('play').disabled = !bank.length;
+  $('mic').classList.toggle('on', listening);
+  $('mic').setAttribute('aria-pressed', listening);
+
+  $('heroStart').hidden = listening;
+  $('heroWait').hidden = !listening;
+}
+function buildUI() {
+  $('heroStart').onclick = () => listen(true);
+  $('mic').onclick = () => listen(!listening);
+  $('play').onclick = () => (playing ? stop() : play());
+  $('threshold').value = S.threshold;
+  $('threshold').oninput = (e) => { S.threshold = +e.target.value; save(); };
+  $('tempo').oninput = (e) => { tempoTouched = true; setTempo(+e.target.value); };
+  $('slower').onclick = () => { tempoTouched = true; setTempo(S.bpm - 4); };
+  $('faster').onclick = () => { tempoTouched = true; setTempo(S.bpm + 4); };
+  setTempo(S.bpm);
+  $('newBeat').onclick = newBeat;
+  $('change').onclick = change;
+  $('events').replaceChildren(...EVENTS.map((e) => {
+    const b = el('button', '', e.label);
+    b.dataset.id = e.id;
+    b.title = e.what;
+    b.onclick = () => { if (!bank.length || !playing) return; const no = e.run(true); if (no) say(no); };
+    return b;
+  }));
+  $('clear').onclick = () => { if (confirm('Throw away every sound and the loop?')) { while (bank.length) remove(bank[0], true); renderBank(); $('news').replaceChildren(); } };
+  $('pickedPlay').onclick = () => { if (selected && stopped !== selected) audition(selected); renderBank(); };
+  $('pickedDelete').onclick = () => { if (selected) { say(`Sound ${selected.id} thrown away.`); remove(selected); } };
+  renderControls(); renderTransport(); renderBank(); renderKey();
+}
+function frame() {
+  requestAnimationFrame(frame);
+  $('level').style.width = Math.max(0, Math.min(1, (levelDb + 70) / 60)) * 100 + '%';
+  $('level').classList.toggle('loud', levelDb > S.threshold);
+  $('mic').classList.toggle('hearing', !!seg && seg.active);
+  // is it taking in sound right now?
+  const now = io.ctx ? io.ctx.currentTime : 0, open = listening && (openAt(now) || (!!seg && seg.active));
+  const state = !listening ? 'off' : open ? 'open' : 'shut';
+  if ($('strip').dataset.state !== state) {
+    $('strip').dataset.state = state;
+    $('micLabel').textContent = { off: 'Mic is off', open: playing && S.gate ? 'Listening: go' : 'Listening', shut: 'Waiting for a gap' }[state];
+  }
+  $('pickedPlay').textContent = heard && heard.p === selected ? 'Stop' : 'Hear it';
+  for (const b of $('events').children) b.classList.toggle('on', !!ev && ev.name === b.dataset.id);
+  draw();
+}
+buildUI();
+frame();
+window.looper = { bank, S, TRACKS, T, io, change, history, add: onPhrase, events: Object.fromEntries(EVENTS.map((e) => [e.id, e.run])), get ev() { return ev; }, get step() { return nextStep; }, get steps() { return steps; }, get harmony() { return harmony; } }; // for poking at from the console
