@@ -1,25 +1,29 @@
-// The front panel's picture of the bank: every slice of every recording is a
-// closed shape, its loudness from start to end wrapped once round a ring, in
-// the colour of its pitch (grey if it is noise). A shape keeps the place it
-// was given, near the others cut from the same recording, so a sound can be
-// known by its outline, its colour and where it is. When a slice sounds, its
-// shape lights up and is given a push round.
+// The front panel's picture of the bank: every recording is a ring, scattered
+// round the play button and staying where it was put. Its loudness from start
+// to end is wrapped once round, drawn both outwards and inwards from the
+// circle, each stretch in the colour of its pitch (grey where it is noise).
 //
-// While the microphone is open, what it hears is drawn the same way round the
-// play button. A new recording is shown there whole, and then its slices leave
-// for their places.
+// Each ring has a play head at its top that is not drawn: the ring is turned
+// so that the moment of the recording that is sounding is under it. It turns
+// forwards as the sound plays, backwards when it is played backwards, faster
+// when it is played higher, and stays where the last sound left it. With more
+// than one piece of a recording sounding, it shows the one that started last.
+//
+// While the microphone is open, what it hears is drawn round the play button,
+// and a new recording starts there before going to its place.
 const TURN = 4; // seconds for the microphone's trace to go once round the play button
-const POINTS = 40; // points round a shape
+const SEAM = 0.95; // how much of the circle a recording covers: the rest is the gap between its end and its start
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const ease = (f) => f * f * (3 - 2 * f);
+const GREY = '#8E97A8';
 
 // colour: a colour for a pitch (a MIDI note number)
-// still: no movement (reduced motion, or a test)
+// still: no movement of things on their way to their places (reduced motion, or a test)
 export function createOrbit(canvas, { colour, still = () => false }) {
   const g = canvas.getContext('2d');
-  const lit = []; // slices sounding now or lately: { cut, when, end }
+  const lit = []; // what is sounding or about to: { p, pos, rate, when, dur, round }
   const levels = []; // the microphone's level, one a frame
-  let geo = null, size = 24, wrote = 0, last = 0;
+  let geo = null, size = 30, wrote = 0;
 
   function measure() {
     const w = canvas.clientWidth, h = canvas.clientHeight;
@@ -30,99 +34,92 @@ export function createOrbit(canvas, { colour, still = () => false }) {
     geo = { w, h, dpr, cx: w / 2, cy: h / 2, btn, trace: btn + 9, unit: side / 350 };
     return geo;
   }
-  // How big a shape is (its radius at its loudest): smaller as the bank fills, and on a small screen.
-  const sizeFor = (n) => Math.max(7, (n <= 4 ? 30 : n <= 8 ? 25 : n <= 14 ? 21 : n <= 24 ? 17 : n <= 40 ? 14 : n <= 70 ? 11.5 : 9.5) * geo.unit);
+  // How big a ring is (its radius at its loudest): smaller as the bank fills, and on a small screen.
+  const sizeFor = (n) => Math.max(11, (n <= 3 ? 44 : n <= 6 ? 36 : n <= 10 ? 29 : n <= 16 ? 24 : 20) * geo.unit);
 
-  // The outline of a slice: how loud it is at each of POINTS moments, from its start to where it has
-  // died away, as shares of its loudest moment. Worked out once.
-  function outline(c) {
-    if (c.env) return c.env;
-    const x = c.phrase.buffer.getChannelData(0), sr = c.phrase.buffer.sampleRate, a = Math.floor(c.t * sr), b = Math.min(x.length, Math.floor((c.t + c.dur) * sr));
-    const win = Math.max(1, Math.floor(0.004 * sr)), peaks = [];
-    for (let i = a; i < b; i += win) { let m = 0; for (let j = i, e = Math.min(b, i + win); j < e; j++) m = Math.max(m, Math.abs(x[j])); peaks.push(m); }
-    const top = Math.max(1e-5, ...peaks);
-    let end = peaks.length;
-    while (end > 10 && peaks[end - 1] < 0.06 * top) end--; // the silence after it is not part of its shape
-    const env = Array.from({ length: POINTS }, (_, i) => {
-      const from = Math.floor((i / POINTS) * end), to = Math.max(from + 1, Math.floor(((i + 1) / POINTS) * end));
-      let m = 0;
-      for (let j = from; j < to; j++) m = Math.max(m, peaks[j]);
-      return Math.sqrt(m / top);
-    });
-    return (c.env = env.map((v, i) => (env[(i + POINTS - 1) % POINTS] * (i ? 1 : 0) + 2 * v + env[(i + 1) % POINTS] * (i < POINTS - 1 ? 1 : 0)) / (2 + (i ? 1 : 0) + (i < POINTS - 1 ? 1 : 0)))); // a little smoothing; its start stays sharp
-  }
-
-  // A place for a new slice: of many tries, one well clear of the shapes already there and close to
-  // the others from its own recording. It is kept as a share of the panel's size, and the tries come
-  // from the slice's own numbers, so it does not move.
-  function settle(c, bank, count) {
-    const p = c.phrase;
-    let seed = ((p.id * 2654435761) ^ (p.cuts.indexOf(c) * 40503 + 977)) >>> 0;
+  // A place for a new recording: of many tries, the one furthest from the rings already there. It is
+  // kept as a share of the panel's size, and the tries come from the recording's number, so it does not move.
+  function settle(p, bank) {
+    let seed = (p.id * 2654435761) >>> 0;
     const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32);
-    const { w, h, btn } = geo, r = sizeFor(count), clear = btn + 24 * geo.unit + r;
-    const others = bank.flatMap((q) => q.cuts).filter((o) => o !== c && o.spot).map((o) => ({ x: (o.spot.u * w) / 2, y: (o.spot.v * h) / 2, kin: o.phrase === p }));
-    const kin = others.filter((o) => o.kin), home = kin.length ? { x: kin.reduce((s, o) => s + o.x, 0) / kin.length, y: kin.reduce((s, o) => s + o.y, 0) / kin.length } : null;
-    let best = null, most = -Infinity;
-    for (let i = 0; i < 160; i++) {
-      const u = (rnd() * 2 - 1) * (1 - (2 * (r + 6)) / w), v = (rnd() * 2 - 1) * (1 - (2 * (r + 6)) / h), x = (u * w) / 2, y = (v * h) / 2;
+    const { w, h, btn } = geo, r = 30 * geo.unit, clear = btn + 30 * geo.unit + r, others = bank.filter((q) => q !== p && q.spot);
+    let best = null, most = -1;
+    for (let i = 0; i < 80; i++) {
+      const u = (rnd() * 2 - 1) * (1 - (2 * (r + 10)) / w), v = (rnd() * 2 - 1) * (1 - (2 * (r + 10)) / h), x = (u * w) / 2, y = (v * h) / 2;
       if (Math.hypot(x, y) < clear) continue; // on the play button
       if (Math.abs(x) > w / 2 - 54 - r && y < -h / 2 + 54 + r) continue; // on the two buttons in the top corners
-      const room = Math.min(...others.map((o) => Math.hypot(x - o.x, y - o.y)), 1e9);
-      const score = Math.min(room, 2.5 * r) * (home ? 1 : 0.4) + (home ? -0.35 * Math.hypot(x - home.x, y - home.y) : Math.min(room, 6 * r)); // a recording's first slice goes where there is most room
-      if (score > most) { most = score; best = { u, v }; }
+      const d = Math.min(Math.hypot(x, y) - clear + r, ...others.map((q) => Math.hypot(x - (q.spot.u * w) / 2, y - (q.spot.v * h) / 2)));
+      if (d > most) { most = d; best = { u, v }; }
     }
-    c.spot = best || { u: 0, v: 0.85 };
+    p.spot = best || { u: 0, v: 0.8 };
   }
 
-  // One slice at (x, y), `r` across at its loudest. on: is it sounding?
-  function shape(c, x, y, r, alpha, on) {
-    const env = outline(c), core = r * 0.42, rot = (c.rot || 0) - Math.PI / 2, tint = c.pitch != null ? colour(c.pitch + 12) : '#8E97A8';
-    g.beginPath();
-    for (let i = 0; i <= POINTS; i++) {
-      const a = rot + (i / POINTS) * 2 * Math.PI, rr = core + (i === POINTS ? 0 : env[i]) * (r - core); // from its last moment back in to the ring, and round to its first
-      g[i ? 'lineTo' : 'moveTo'](x + Math.cos(a) * rr, y + Math.sin(a) * rr);
-    }
-    g.closePath();
-    g.moveTo(x + core * 0.62, y); g.arc(x, y, core * 0.62, 0, 2 * Math.PI, true); // the hole in the middle
-    g.globalAlpha = on ? 1 : alpha; g.fillStyle = tint; g.fill('evenodd');
-    if (on) { g.globalAlpha = 0.9; g.strokeStyle = '#FFFFFF'; g.lineWidth = 1.5; g.lineJoin = 'round'; g.stroke(); }
-  }
-  // A whole recording round the play button, as the microphone's trace was: for the moment before its slices leave.
-  function whole(p, alpha) {
-    const n = p.bars.length;
-    g.lineCap = 'round'; g.lineWidth = 2.5; g.globalAlpha = alpha;
+  // A recording's outline: its loudness at about sixty moments a second, as shares of its loudest, and
+  // the colour of each. Worked out once.
+  function outline(p) {
+    if (p.outline) return p.outline;
+    const x = p.buffer.getChannelData(0), n = Math.round(clamp(p.duration * 60, 48, 260)), amps = [], tints = [];
+    let top = 1e-5;
     for (let i = 0; i < n; i++) {
-      const b = p.bars[i], a = -Math.PI / 2 + ((i + 0.5) / n) * 2 * Math.PI * 0.94, len = Math.max(1, b.a * 18 * geo.unit);
-      g.strokeStyle = b.m != null ? colour(b.m + 12) : '#8E97A8';
-      g.beginPath(); g.moveTo(geo.cx + Math.cos(a) * geo.trace, geo.cy + Math.sin(a) * geo.trace); g.lineTo(geo.cx + Math.cos(a) * (geo.trace + len), geo.cy + Math.sin(a) * (geo.trace + len)); g.stroke();
+      let m = 0;
+      for (let j = Math.floor((i / n) * x.length), e = Math.floor(((i + 1) / n) * x.length); j < e; j++) m = Math.max(m, Math.abs(x[j]));
+      amps.push(m); top = Math.max(top, m);
+      const b = p.bars[Math.min(p.bars.length - 1, Math.floor(((i + 0.5) / n) * p.bars.length))];
+      tints.push(b && b.m != null ? colour(b.m + 12) : GREY);
+    }
+    const a = amps.map((v) => Math.sqrt(v / top));
+    return (p.outline = { n, tints, a: a.map((v, i) => (a[Math.max(0, i - 1)] + 2 * v + a[Math.min(n - 1, i + 1)]) / 4) });
+  }
+  // Where in a recording the play head is at audio-clock time `t`, in seconds from its start.
+  function headOf(e, t) {
+    const gone = clamp(t - e.when, 0, e.dur) * e.rate;
+    if (e.round) return e.round.from + (((gone % e.round.span) + e.round.span) % e.round.span); // a held note goes round the held part
+    return clamp(e.pos + gone, 0, e.p.duration);
+  }
+
+  // One recording at (x, y): `mid` is the radius of its circle, `reach` how far its loudest moment stands out and in.
+  function ring(p, x, y, mid, reach, alpha) {
+    const o = outline(p), n = o.n, turn = -Math.PI / 2 - ((p.head || 0) / p.duration) * 2 * Math.PI * SEAM; // the moment sounding is at the top
+    g.globalAlpha = alpha;
+    for (let i = 0; i < n;) { // each stretch of one colour is one filled band: out along the outside, back along the inside
+      let j = i;
+      while (j < n && o.tints[j] === o.tints[i]) j++;
+      g.beginPath();
+      for (let k = i; k <= j; k++) { const a = turn + (k / n) * 2 * Math.PI * SEAM, r = mid + Math.max(0.6, o.a[Math.min(k, n - 1)] * reach); g[k === i ? 'moveTo' : 'lineTo'](x + Math.cos(a) * r, y + Math.sin(a) * r); }
+      for (let k = j; k >= i; k--) { const a = turn + (k / n) * 2 * Math.PI * SEAM, r = Math.max(1, mid - Math.max(0.6, o.a[Math.min(k, n - 1)] * reach)); g.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r); }
+      g.closePath();
+      g.fillStyle = o.tints[i]; g.fill();
+      i = j;
     }
   }
 
   return {
-    // A slice is about to sound (times are the audio clock's).
+    // A piece of a recording is about to sound (times are the audio clock's).
+    //   p, pos   the recording, and where in it the sound starts (seconds)
+    //   rate     how fast it is played: 2 is an octave up, less than 0 is backwards
+    //   dur      for how long, as heard
+    //   round    { from, span }: it goes round this stretch for as long as it lasts
     note(e) {
-      lit.push({ cut: e.cut, when: e.when, end: e.when + Math.max(0.1, e.dur) });
+      lit.push(e);
       if (lit.length > 256) lit.shift();
     },
-    // A recording has just gone into the bank. It is drawn round the play button, then its slices go to their places.
+    // A recording has just gone into the bank. It is drawn round the play button, then goes to its place.
     arrive(p, slow = false) { p.came = still() || !canvas.clientWidth ? -1e9 : performance.now(); p.slow = slow; },
-    // The slice whose shape is at this point of the canvas, if there is one.
+    // The recording whose ring is at this point of the canvas, if there is one.
     at(x, y) {
       if (!geo) return null;
-      let best = null, d = Math.max(size + 4, 16);
-      for (const p of this.bank || []) for (const c of p.cuts) { if (!c.spot) continue; const dd = Math.hypot(geo.cx + (c.spot.u * geo.w) / 2 - x, geo.cy + (c.spot.v * geo.h) / 2 - y); if (dd < d) { d = dd; best = c; } }
+      let best = null, d = size + 8;
+      for (const p of this.bank || []) { if (!p.spot) continue; const dd = Math.hypot(geo.cx + (p.spot.u * geo.w) / 2 - x, geo.cy + (p.spot.v * geo.h) / 2 - y); if (dd < d) { d = dd; best = p; } }
       return best;
     },
-    // st: { bank, used (the slices the band is playing), t (the audio clock, as heard), open, hot, level (0 to 1), aud ({ p, t }: a recording being heard on its own) }
+    // st: { bank, used (recordings the band is playing from), t (the audio clock, as heard), open, hot, level (0 to 1), aud ({ p, t }: a recording being heard on its own) }
     draw(st) {
       if (!measure()) return;
       this.bank = st.bank;
-      const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000), quick = still(), { cx, cy, w, h } = geo, t = st.t;
-      last = now;
+      const now = performance.now(), { cx, cy, w, h } = geo, t = st.t;
       g.setTransform(geo.dpr, 0, 0, geo.dpr, 0, 0);
       g.clearRect(0, 0, w, h);
-      const count = st.bank.reduce((s, p) => s + p.cuts.length, 0), want = sizeFor(count);
-      size = quick ? want : size + (want - size) * 0.2;
+      size = sizeFor(st.bank.length);
 
       // the microphone, round the play button: the newest level leads, a gap ahead of it
       if (st.open) {
@@ -138,31 +135,27 @@ export function createOrbit(canvas, { colour, still = () => false }) {
         }
       } else { wrote = 0; levels.length = 0; }
 
-      // what is sounding, and a push for its shape each time it starts
-      const on = new Set();
+      // where each play head is: at the sound that started last; when that is over, where it stopped
+      const newest = new Map(), on = new Set();
       for (let i = lit.length - 1; i >= 0; i--) {
         const e = lit[i];
-        if (t > e.end + 0.2) { lit.splice(i, 1); continue; }
         if (e.when > t) continue;
-        if (!e.pushed) { e.pushed = true; e.cut.vel = Math.min(8, (e.cut.vel || 0) + 3); }
-        if (t < e.end) on.add(e.cut);
+        const was = newest.get(e.p);
+        if (!was || e.when > was.when) newest.set(e.p, e);
+        if (t < e.when + e.dur) on.add(e.p);
+        else if (t > e.when + e.dur + 0.5) lit.splice(i, 1); // it is over: its place has been taken up below
       }
-      if (st.aud) for (const c of st.aud.p.cuts) if (st.aud.t >= c.t && st.aud.t < c.t + c.dur) { on.add(c); c.vel = Math.max(c.vel || 0, 3); } // heard on its own: each slice in turn
+      for (const [p, e] of newest) p.head = headOf(e, t);
+      if (st.aud) { st.aud.p.head = clamp(st.aud.t, 0, st.aud.p.duration); on.add(st.aud.p); } // heard on its own
 
       for (const p of st.bank) {
-        const hold = p.slow ? 800 : 300, since = p.came == null ? 1e9 : now - p.came, gap = Math.min(90, 500 / p.cuts.length), fly = p.slow ? 800 : 600;
-        if (since < hold + 200) whole(p, clamp(1 - (since - hold) / 200));
-        p.cuts.forEach((c, i) => {
-          if (!c.spot) settle(c, st.bank, count);
-          if (!quick) { c.rot = (c.rot || 0) + (c.vel || 0) * dt; c.vel = (c.vel || 0) * Math.exp(-dt * 2.4); }
-          const x = cx + (c.spot.u * w) / 2, y = cy + (c.spot.v * h) / 2, lit = on.has(c), alpha = st.used.has(c) ? 0.8 : 0.3;
-          const f = clamp((since - hold - i * gap) / fly);
-          if (f <= 0) return; // still part of the recording round the play button
-          if (f >= 1) { shape(c, x, y, size * (lit ? 1.15 : 1), alpha, lit); return; }
-          // on its way: from where it was in the recording, round the play button
-          const e = ease(f), a = -Math.PI / 2 + ((c.t + c.dur / 2) / p.duration) * 2 * Math.PI * 0.94, x0 = cx + Math.cos(a) * (geo.trace + 8), y0 = cy + Math.sin(a) * (geo.trace + 8);
-          shape(c, x0 + (x - x0) * e, y0 + (y - y0) * e, size * (0.35 + 0.65 * e), 1 - (1 - alpha) * e, lit);
-        });
+        if (!p.spot) settle(p, st.bank);
+        const x = cx + (p.spot.u * w) / 2, y = cy + (p.spot.v * h) / 2, alpha = on.has(p) ? 1 : st.used.has(p) ? 0.62 : 0.28;
+        const hold = p.slow ? 700 : 250, f = p.came == null ? 1 : clamp((now - p.came - hold) / (p.slow ? 900 : 650)), e = ease(f);
+        if (f >= 1) { ring(p, x, y, size * 0.62, size * 0.38, alpha); continue; }
+        // on its way from the play button to its place
+        const mid = geo.trace + 10 * geo.unit + (size * 0.62 - geo.trace - 10 * geo.unit) * e, reach = 10 * geo.unit + (size * 0.38 - 10 * geo.unit) * e;
+        ring(p, cx + (x - cx) * e, cy + (y - cy) * e, mid, reach, 1 - (1 - alpha) * e);
       }
       g.globalAlpha = 1;
     },
