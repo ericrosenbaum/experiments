@@ -1390,7 +1390,7 @@ function renderPanel(open) {
 // The bank round the play button (orbit.js), and the tip that is there until it has a sound in it.
 function renderOrbit(open) {
   const t = io.ctx ? io.ctx.currentTime - (io.ctx.outputLatency || 0) : 0;
-  const used = new Set(TRACKS.flatMap((x) => (live(x) ? x.sounds.map((c) => c.phrase) : [])));
+  const used = new Set(TRACKS.flatMap((x) => (live(x) ? x.sounds : [])));
   orbit.draw({ bank, used, t, open, hot: !!seg && seg.active, level: Math.max(0, Math.min(1, (levelDb + 62) / 50)), aud: heard && { p: heard.p, t: io.ctx.currentTime - heard.t0 } });
   show('intro', !bank.length, (v) => { $('intro').hidden = !v; $('outBars').hidden = v; });
 }
@@ -1398,10 +1398,14 @@ function renderOrbit(open) {
 function togglePart(t) {
   if (t.drum) t.mute = !t.mute; else { S[t.id] = !S[t.id]; renderControls(); }
 }
-// A tap on a ring: that recording is heard by itself (a tap anywhere stops it: see hush).
+// A tap on a shape: that slice is heard by itself.
 function tapOrbit(e) {
-  const r = $('orbit').getBoundingClientRect(), p = orbit.at(e.clientX - r.left, e.clientY - r.top);
-  if (p && stopped !== p) audition(p);
+  const r = $('orbit').getBoundingClientRect(), c = orbit.at(e.clientX - r.left, e.clientY - r.top);
+  if (!c) return;
+  io.ensure();
+  const p = c.phrase, when = io.ctx.currentTime + 0.02, dur = Math.min(p.duration - c.t, Math.max(c.dur, 0.25));
+  io.play({ buffer: p.buffer, when, offset: c.t, dur, gain: c.gain * 0.8 });
+  orbit.note({ cut: c, when, dur });
 }
 // Change everything but the sounds and the settings: new chords, a new sound
 // and a new pattern for every part, and whatever it happens to be doing.
