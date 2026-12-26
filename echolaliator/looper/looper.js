@@ -701,6 +701,7 @@ function stop() {
   planned = null; nextStyle = null;
   hearing = null;
   playing = false;
+  if (glide) setTempo(glide.to); // stopped part of the way to a new tempo: it starts again at the new one
   for (const fn of queue.splice(0)) fn();
   clearInterval(timer);
   io.stopAll();
@@ -716,6 +717,7 @@ function pump(extra = 0) {
 // Schedule one step.
 function tick() {
   const s = nextStep % steps;
+  if (glide) glideOn();
   runActs();
   if (s === 0) { onLoop(); runActs(); }
   if (s % 16 === 0) onBar();
@@ -924,19 +926,19 @@ function shot(sh, when) {
   io.play({ buffer, when: when + (sh.delay || 0) * sd, offset, dur, rate, gain: level * (sh.v || 1), scoop: sh.scoop || 0, fall: sh.fall || 0 });
 }
 // The echo keeps time with the loop (in Dub, not quite).
-function applyFx() {
+function applyFx(at = HARNESS ? nextTime : io.ctx && io.ctx.currentTime) {
   if (!io.ctx) return;
   const e = STYLE.echo;
-  FX().setEcho({ time: e.steps * stepDur() * (e.late || 1), feedback: e.feedback, level: e.level, wobble: e.wobble || 0 }, HARNESS ? nextTime : io.ctx.currentTime);
+  FX().setEcho({ time: e.steps * stepDur() * (e.late || 1), feedback: e.feedback, level: e.level, wobble: e.wobble || 0 }, at);
 }
 // Change style: its tempo, its patterns for every part, its effects. Electro keeps whatever tempo it was left at.
 function setStyle(st) {
   if (st === STYLE) return;
-  if (STYLE.id === 'electro') homeBpm = S.bpm;
+  if (STYLE.id === 'electro') homeBpm = glide ? glide.to : S.bpm;
   cancel();
   planned = null; nextStyle = null; styleLoops = 0;
   STYLE = st;
-  setTempo(st.id === 'electro' ? homeBpm : st.bpm);
+  setTempo(st.id === 'electro' ? homeBpm : st.bpm, true);
   history.length = 0; // the bridge does not go back to another style
   if (bank.length) for (const t of TRACKS) { write(t); t.once.clear(); }
   say(`Style: ${st.label}.`);
@@ -944,12 +946,25 @@ function setStyle(st) {
   if (st.id === 'minimal' && playing) breakdown(true, [T.hat, T.lead]); // it starts with two parts and the rest come in one by one
 }
 const renderStyle = () => { $('styleName').textContent = STYLE.label; };
-function setTempo(bpm) {
-  S.bpm = Math.max(50, Math.min(180, Math.round(bpm)));
+// With `ease` and the loop playing, the tempo gets there over two bars, a little at each step
+// (see tick); otherwise at once.
+const GLIDE = 32; // steps a change of tempo takes
+let glide = null; // { to, by }: where the tempo is going, and how far it moves at each step
+function setTempo(bpm, ease = false) {
+  const to = Math.max(50, Math.min(180, Math.round(bpm)));
+  if (ease && playing && to !== S.bpm) { glide = { to, by: (to - S.bpm) / GLIDE }; return; }
+  glide = null;
+  S.bpm = to;
   applyFx();
- 
   $('tempo').value = S.bpm;
   $('tempoOut').textContent = S.bpm;
+}
+function glideOn() {
+  S.bpm += glide.by;
+  if ((glide.to - S.bpm) * glide.by <= 0.0001) { S.bpm = glide.to; glide = null; }
+  applyFx(nextTime);
+  $('tempo').value = Math.round(S.bpm);
+  $('tempoOut').textContent = Math.round(S.bpm);
 }
 
 // ---------- the microphone ----------
