@@ -143,10 +143,10 @@
 </table></div>
 <p>All pitch material is written in scale degrees and resolved to semitones at playback, so changing the scale re-harmonises everything.</p>
 <p><b>Re-pitching</b> is resampling (rate = 2<sup>semitones/12</sup>, limited to 0.25–4), as on a classic sampler. Duration and formants move with pitch, so the shift is kept small:</p>
-<figure data-d="fold"><figcaption>How far a slice is transposed. Every note is first folded by octaves to within a tritone of the slice's recorded pitch.</figcaption></figure>
+<figure data-d="fold"><figcaption>How far a slice is transposed. Every note is first folded by octaves to within a tritone of the slice's recorded pitch; a melody note to within a fifth (7 semitones), so that a tune keeps its shape across more than an octave.</figcaption></figure>
 <ul>
   <li>Among a part's slices, the one needing the least shift plays the note. Every fourth melody note goes to the next slice in rotation if that needs 2 semitones or less.</li>
-  <li>When a melody is written, 60% of its notes are moved by up to two scale steps onto degrees the sound was actually recorded at.</li>
+  <li>A melody note less than a third of a semitone from the slice's own pitch is played unshifted.</li>
   <li>Notes a solo plays outside the key keep their shift whatever the distance.</li>
   <li>Unpitched slices in a pitched part are treated as if they were the tonic.</li>
 </ul>
@@ -195,7 +195,7 @@
   <tr><td>Hat</td><td>quarters or off-beats (sparse), eighths (medium), sixteenths or eighths (busy)</td><td>Accents: 0.85 / 0.55 / 0.32 by metric weight, or one of four displaced patterns at 0.9 over 0.24–0.44</td></tr>
   <tr><td>Bass</td><td>one of 3–4 rhythm templates per density, on the chord root, notes up to 3 steps long</td><td>22% of notes after the first go to the octave or fifth</td></tr>
   <tr><td>Chords</td><td>one of 3–4 stab rhythms per density</td><td>see section 7</td></tr>
-  <tr><td>Melody</td><td>3 / 5 / 8 notes a bar (+1 half the time); beats are 3 × and eighths 2 × as likely as off sixteenths</td><td>Steps of −2, −1, −1, 0, +1, +1, +2 scale degrees within about an octave and a half; snaps to a chord tone on each beat and to the tonic at the end. Bar two repeats the first half of bar one, then answers</td></tr>
+  <tr><td>Melody</td><td>A motif of 2–6 notes (by density) with lengths drawn from 1, 1, 2, 2, 2, 3 and 4 sixteenths and a 25% chance of a one- or two-step rest after each note</td><td>The motif rises then falls (or the reverse): mostly steps of 1–2 degrees, 20% leaps of a fourth or fifth, 15% repeated notes; long notes on a beat snap to a chord tone, and the last note to one of the first chord. The loop is cut into 2 or 4 segments, each holding the motif, a variation, a second idea or a rest (forms such as A A′ A B, A – A′ B). A variation changes the ending, inverts, drops or holds the last note, starts an eighth late, or strikes the first note twice, and may start a step or two away. Each style has its own note lengths, rests and forms; Minimal keeps its repeating figure</td></tr>
 </table></div>
 <figure data-d="density"><figcaption>How busy: typical notes per bar at each level. Sparse is the default. Sparser and Bare take the Sparse pattern and keep only its strongest one or two notes per bar.</figcaption></figure>
 <p><b>Borrowed tunes.</b> If a recording contains a tune, the melody can play it (half of melody changes, when one exists): onsets quantised to the grid, the rhythm scaled by powers of two to last between 6 steps and the loop, pitches mapped to the nearest scale degrees and centred in the range, usually sung by a slice from a different recording.</p>
@@ -232,7 +232,7 @@
 </table></div>
 
 <h2 id="styles">10. Styles</h2>
-<p>A style sets the tempo, replaces the pattern generators and changes how each part is processed. The tempo moves to the new style's over two bars, in equal steps of a sixteenth, and the echo's time follows it. The style button steps through them. By default, after 40 bars in a style each loop has a chance of queuing a move to another (25% per bar of loop).</p>
+<p>A style sets the tempo, replaces the pattern generators and changes how each part is processed. The tempo moves to the new style's over two bars, in equal steps of a sixteenth, and the echo's time follows it. The style menu chooses one. By default, after 40 bars in a style each loop has a chance of queuing a move to another (25% per bar of loop).</p>
 <div class="wide"><table class="p">
   <tr><th>Style</th><th>bpm</th><th>Echo time</th><th>Feedback</th><th>Automatic events</th></tr>
   <tr><td>Electro</td><td class="n">100</td><td>dotted eighth</td><td class="n">0.30</td><td>all, at the weights above</td></tr>
@@ -251,7 +251,8 @@
 </ul>
 <figure data-d="wub"><figcaption>The wobble: a resonant low-pass swept by a tempo-locked sine. Available rates are one cycle per half note, quarter, eighth, eighth-note triplet and sixteenth (1.2, 2.3, 4.7, 7 and 9.3 Hz at 140 bpm).</figcaption></figure>
 <figure data-d="thick"><figcaption>The bass voice: three detuned layers into the wobble filter, a tanh waveshaper (input gain 1.6, then a 5.2 kHz low-pass) and a flanger (4 ms ± 2.8 ms at 0.19 Hz, feedback 0.45, mixed at 0.5).</figcaption></figure>
-<figure data-d="drop"><figcaption>Build + drop. The roll goes from quarters to eighths to sixteenths while rising a fifth in pitch and from velocity 0.35 to 1; the melody climbs the scale in eighths; a high-pass sweeps the whole mix. After two silent sixteenths everyone enters, with the bass on a two-octave dive. The drop lasts 2 loops and ends in a breakdown.</figcaption></figure>
+<figure data-d="drop"><figcaption>Build + drop, in the first of its forms. The roll goes from quarters to eighths to sixteenths while rising a fifth in pitch and from velocity 0.35 to 1; the melody climbs the scale in eighths; a high-pass sweeps the whole mix. After two silent sixteenths everyone enters, with the bass on a two-octave dive. The drop lasts 2 loops and ends in a breakdown.</figcaption></figure>
+<p>There are four builds and five drops, chosen separately and never the same twice running. <b>Builds:</b> the snare roll; the kick doubling to sixteenths with rising chord stabs; the melody climbing a bar at a time in a figure that tightens to thirty-seconds over off-beat hats; held chords with claps that close in from half notes to sixteenths. The silence before the drop is two sixteenths, or a whole beat one time in three. <b>Drops:</b> everyone with the wobble at mixed rates; a slow growl of whole- and half-note wobbles on bar-long bass notes; a fake-out with only kick and a fast-wobbling bass for a bar before everyone enters; band and solo bass trading half bars with triplet wobbles; and the bass in short syncopated wobbling stabs.</p><figure hidden></figure>
 
 <h3>Dub</h3>
 <figure data-d="dub"><figcaption>A one-drop: kick and rim together on beat 3, nothing on 1 (one pattern in four is steppers, kick on every beat). Chords chop beats 2 and 4, the bass plays a figure and leaves the second half of the bar empty.</figcaption></figure>

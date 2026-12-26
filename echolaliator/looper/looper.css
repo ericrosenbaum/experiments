@@ -122,7 +122,10 @@ main.panel { max-width: 440px; min-height: 100dvh; padding: 14px 20px calc(12px 
 .pad.next .led { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
 .pad.style { flex: 1; display: flex; align-items: center; min-height: 48px; padding-left: 34px; font-size: 16px; }
 .pad.style .led, .pad.rec .led { left: 13px; width: 10px; height: 10px; margin-top: -5px; }
-.pad.style b { margin-left: auto; padding-right: 6px; color: var(--dim); font-size: 20px; font-weight: 400; }
+.pad.style { padding: 0; border: 1px solid var(--line2); background: var(--panel); cursor: pointer; }
+.pad.style select { flex: 1; align-self: stretch; min-width: 0; padding: 0 34px; border: 0; border-radius: 12px; background: none; color: inherit; font: inherit; appearance: none; -webkit-appearance: none; cursor: pointer; }
+.pad.style select option { background: var(--panel); color: var(--text); }
+.pad.style b { position: absolute; right: 14px; top: 50%; margin-top: -16px; color: var(--dim); font-size: 20px; font-weight: 400; pointer-events: none; }
 .pad.rec { min-height: 56px; padding-left: 34px; font-size: 17px; font-weight: 600; }
 .pad.rec.on { border-color: var(--danger); background: #33201D; }
 .pad.rec.on .led { background: var(--danger); box-shadow: 0 0 8px var(--danger); }
