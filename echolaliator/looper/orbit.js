@@ -20,14 +20,18 @@ const GREY = '#8E97A8';
 // colour: a colour for a pitch (a MIDI note number)
 // still: no movement of things on their way to their places (reduced motion, or a test)
 export function createOrbit(canvas, { colour, still = () => false }) {
-  const g = canvas.getContext('2d');
+  let g = canvas.getContext('2d');
   const lit = []; // what is sounding or about to: { p, pos, rate, when, dur, round }
   const levels = []; // the microphone's level, one a frame
-  let geo = null, size = 30, wrote = 0;
+  let geo = null, size = 30, wrote = 0, stale = true, was = '';
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => { stale = true; }).observe(canvas);
 
+  // The canvas is measured when its size changes, not at every frame: asking for its size makes the page lay itself out.
   function measure() {
+    if (geo && !stale) return geo;
     const w = canvas.clientWidth, h = canvas.clientHeight;
     if (!w || !h) return (geo = null);
+    stale = typeof ResizeObserver === 'undefined'; was = '';
     const dpr = Math.min(2, devicePixelRatio || 1);
     if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
     const side = Math.min(w, h), btn = side * 0.18; // the play button's radius (see .jump in looper.css)
@@ -77,6 +81,27 @@ export function createOrbit(canvas, { colour, still = () => false }) {
     return clamp(e.pos + gone, 0, e.p.duration);
   }
 
+  // A recording's ring drawn once, with its start at the top, and kept as a picture: at each frame the
+  // picture is only turned and laid down. It is drawn again when the rings change size.
+  function sprite(p) {
+    const key = size + ':' + geo.dpr;
+    if (p.sprite && p.sprite.key === key) return p.sprite;
+    const half = Math.ceil(size + 2), c = (p.sprite && p.sprite.c) || document.createElement('canvas'), main = g;
+    c.width = c.height = Math.round(2 * half * geo.dpr);
+    g = c.getContext('2d');
+    g.setTransform(geo.dpr, 0, 0, geo.dpr, 0, 0);
+    const head = p.head; p.head = 0;
+    ring(p, half, half, size * 0.62, size * 0.38, 1);
+    p.head = head; g = main;
+    return (p.sprite = { key, c, half });
+  }
+  function stamp(p, x, y, alpha) {
+    const sp = sprite(p), a = -((p.head || 0) / p.duration) * 2 * Math.PI * SEAM, cos = Math.cos(a) * geo.dpr, sin = Math.sin(a) * geo.dpr;
+    g.setTransform(cos, sin, -sin, cos, x * geo.dpr, y * geo.dpr);
+    g.globalAlpha = alpha;
+    g.drawImage(sp.c, -sp.half, -sp.half, 2 * sp.half, 2 * sp.half);
+  }
+
   // One recording at (x, y): `mid` is the radius of its circle, `reach` how far its loudest moment stands out and in.
   function ring(p, x, y, mid, reach, alpha) {
     const o = outline(p), n = o.n, turn = -Math.PI / 2 - ((p.head || 0) / p.duration) * 2 * Math.PI * SEAM; // the moment sounding is at the top
@@ -104,7 +129,7 @@ export function createOrbit(canvas, { colour, still = () => false }) {
       if (lit.length > 256) lit.shift();
     },
     // A recording has just gone into the bank. It is drawn round the play button, then goes to its place.
-    arrive(p, slow = false) { p.came = still() || !canvas.clientWidth ? -1e9 : performance.now(); p.slow = slow; },
+    arrive(p, slow = false) { p.came = still() || !geo ? null : performance.now(); p.slow = slow; was = ''; },
     // The recording whose ring is at this point of the canvas, if there is one.
     at(x, y) {
       if (!geo) return null;
@@ -113,27 +138,12 @@ export function createOrbit(canvas, { colour, still = () => false }) {
       return best;
     },
     // st: { bank, used (recordings the band is playing from), t (the audio clock, as heard), open, hot, level (0 to 1), aud ({ p, t }: a recording being heard on its own) }
+    // Returns whether anything is moving, so that the caller knows whether to come back soon.
     draw(st) {
-      if (!measure()) return;
+      if (!measure()) return false;
       this.bank = st.bank;
       const now = performance.now(), { cx, cy, w, h } = geo, t = st.t;
-      g.setTransform(geo.dpr, 0, 0, geo.dpr, 0, 0);
-      g.clearRect(0, 0, w, h);
-      size = sizeFor(st.bank.length);
-
-      // the microphone, round the play button: the newest level leads, a gap ahead of it
-      if (st.open) {
-        const n = Math.round(TURN * 30);
-        levels[wrote++ % n] = { a: st.level, hot: st.hot };
-        g.lineCap = 'round'; g.lineWidth = 2.5;
-        for (let i = 0; i < Math.min(wrote, n); i++) {
-          const behind = (((wrote - 1 - i) % n) + n) % n; // how many frames ago
-          if (behind > n - 6) continue;
-          const b = levels[i], a = -Math.PI / 2 + (i / n) * 2 * Math.PI, len = Math.max(1, b.a * 18 * geo.unit);
-          g.globalAlpha = 0.9; g.strokeStyle = b.hot ? '#FF9A8C' : '#5A6478';
-          g.beginPath(); g.moveTo(cx + Math.cos(a) * geo.trace, cy + Math.sin(a) * geo.trace); g.lineTo(cx + Math.cos(a) * (geo.trace + len), cy + Math.sin(a) * (geo.trace + len)); g.stroke();
-        }
-      } else { wrote = 0; levels.length = 0; }
+      size = Math.round(sizeFor(st.bank.length) * 2) / 2;
 
       // where each play head is: at the sound that started last; when that is over, where it stopped
       const newest = new Map(), on = new Set();
@@ -148,16 +158,50 @@ export function createOrbit(canvas, { colour, still = () => false }) {
       for (const [p, e] of newest) p.head = headOf(e, t);
       if (st.aud) { st.aud.p.head = clamp(st.aud.t, 0, st.aud.p.duration); on.add(st.aud.p); } // heard on its own
 
+      // what there is to draw; if it is what is already there, nothing is drawn
+      let moving = st.open || on.size > 0, key = size + (st.open ? 'o' : wrote ? 'c' : '');
+      const todo = [];
       for (const p of st.bank) {
         if (!p.spot) settle(p, st.bank);
-        const x = cx + (p.spot.u * w) / 2, y = cy + (p.spot.v * h) / 2, alpha = on.has(p) ? 1 : st.used.has(p) ? 0.62 : 0.28;
-        const hold = p.slow ? 700 : 250, f = p.came == null ? 1 : clamp((now - p.came - hold) / (p.slow ? 900 : 650)), e = ease(f);
-        if (f >= 1) { ring(p, x, y, size * 0.62, size * 0.38, alpha); continue; }
+        const alpha = on.has(p) ? 1 : st.used.has(p) ? 0.62 : 0.28, hold = p.slow ? 700 : 250, f = p.came == null ? 1 : clamp((now - p.came - hold) / (p.slow ? 900 : 650));
+        if (f < 1) moving = true; else p.came = null;
+        todo.push({ p, alpha, f });
+        key += '|' + p.id + ',' + alpha + ',' + (f < 1 ? now : Math.round(((p.head || 0) / p.duration) * 4000));
+      }
+      if (!st.open && key === was) return moving;
+      was = key;
+
+      g.setTransform(geo.dpr, 0, 0, geo.dpr, 0, 0);
+      g.clearRect(0, 0, w, h);
+      // the microphone, round the play button: the newest level leads, a gap ahead of it
+      if (st.open) {
+        const n = Math.round(TURN * 30);
+        levels[wrote++ % n] = { a: st.level, hot: st.hot };
+        g.lineCap = 'round'; g.lineWidth = 2.5; g.globalAlpha = 0.9;
+        for (const hot of [false, true]) { // each colour in one stroke
+          g.strokeStyle = hot ? '#FF9A8C' : '#5A6478';
+          g.beginPath();
+          for (let i = 0; i < Math.min(wrote, n); i++) {
+            const b = levels[i];
+            if (b.hot !== hot || (((wrote - 1 - i) % n) + n) % n > n - 6) continue; // (how many frames ago)
+            const a = -Math.PI / 2 + (i / n) * 2 * Math.PI, len = Math.max(1, b.a * 18 * geo.unit), c = Math.cos(a), s = Math.sin(a);
+            g.moveTo(cx + c * geo.trace, cy + s * geo.trace); g.lineTo(cx + c * (geo.trace + len), cy + s * (geo.trace + len));
+          }
+          g.stroke();
+        }
+      } else { wrote = 0; levels.length = 0; }
+
+      for (const { p, alpha, f } of todo) {
+        const x = cx + (p.spot.u * w) / 2, y = cy + (p.spot.v * h) / 2;
+        if (f >= 1) { stamp(p, x, y, alpha); continue; }
         // on its way from the play button to its place
-        const mid = geo.trace + 10 * geo.unit + (size * 0.62 - geo.trace - 10 * geo.unit) * e, reach = 10 * geo.unit + (size * 0.38 - 10 * geo.unit) * e;
+        const e = ease(f), mid = geo.trace + 10 * geo.unit + (size * 0.62 - geo.trace - 10 * geo.unit) * e, reach = 10 * geo.unit + (size * 0.38 - 10 * geo.unit) * e;
+        g.setTransform(geo.dpr, 0, 0, geo.dpr, 0, 0);
         ring(p, cx + (x - cx) * e, cy + (y - cy) * e, mid, reach, 1 - (1 - alpha) * e);
       }
+      g.setTransform(geo.dpr, 0, 0, geo.dpr, 0, 0);
       g.globalAlpha = 1;
+      return moving;
     },
   };
 }

@@ -1382,8 +1382,11 @@ const shown = new Map(); // what each lamp, class and label was last set to: the
 const show = (key, value, apply) => { if (shown.get(key) !== value) { shown.set(key, value); apply(value); } };
 const cls = (node, name, on) => show(node.id + '.' + name, !!on, (v) => node.classList.toggle(name, v));
 let barsCtx = null;
+let barsSize = null;
 function drawBars(spec, live) {
-  const c = $('outBars'), dpr = Math.min(2, devicePixelRatio || 1), w = c.clientWidth, h = c.clientHeight;
+  const c = $('outBars'), dpr = Math.min(2, devicePixelRatio || 1);
+  if (!barsSize || !barsSize.w) barsSize = { w: c.clientWidth, h: c.clientHeight }; // measured again only when the window changes: see buildUI
+  const { w, h } = barsSize;
   if (c.width !== Math.round(w * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); barsCtx = c.getContext('2d'); }
   const g = barsCtx, n = 22, bw = (w + 4) / n;
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1416,10 +1419,16 @@ function renderPanel(open) {
   cls($('style'), 'next', playing && !!nextStyle && blink(pos, nextLoop()));
 }
 // The bank round the play button (orbit.js), and the tip that is there until it has a sound in it.
-function renderOrbit(open) {
+let lastOpen = false;
+const usedNow = new Set();
+function drawOrbit(open) {
   const t = io.ctx ? io.ctx.currentTime - (io.ctx.outputLatency || 0) : 0;
-  const used = new Set(TRACKS.flatMap((x) => (live(x) ? x.sounds.map((c) => c.phrase) : [])));
-  orbit.draw({ bank, used, t, open, hot: !!seg && seg.active, level: Math.max(0, Math.min(1, (levelDb + 62) / 50)), aud: heard && { p: heard.p, t: io.ctx.currentTime - heard.t0 } });
+  return orbit.draw({ bank, used: usedNow, t, open, hot: !!seg && seg.active, level: Math.max(0, Math.min(1, (levelDb + 62) / 50)), aud: heard && { p: heard.p, t: io.ctx.currentTime - heard.t0 } });
+}
+function renderOrbit(open) {
+  usedNow.clear();
+  for (const x of TRACKS) if (live(x)) for (const c of x.sounds) usedNow.add(c.phrase);
+  turning = drawOrbit(open);
   show('intro', !bank.length, (v) => { $('intro').hidden = !v; $('outBars').hidden = v; });
 }
 // A part switched off or on: from its row on the grid, or its dot on the front panel.
@@ -1499,17 +1508,22 @@ function buildUI() {
     return b;
   }));
   $('orbit').addEventListener('pointerdown', tapOrbit);
+  addEventListener('resize', () => { barsSize = null; });
   $('pickedPlay').onclick = () => { if (selected && stopped !== selected) audition(selected); renderBank(); };
   $('pickedDelete').onclick = () => { if (selected) { say(`Sound ${selected.id} thrown away.`); remove(selected); } };
   renderControls(); renderStyle(); renderTransport(); renderBank(); renderKey();
 }
 // Thirty times a second is plenty for lamps and level bars; with nothing playing and nothing being recorded there is nothing to draw.
 let frames = 0;
+// The rings are drawn at every frame the screen gives while something in them is moving, so that they
+// turn smoothly; everything else, which changes with the beat or slower, at every other frame.
+let turning = false;
 function frame() {
   requestAnimationFrame(frame);
-  if (frames++ % 2) return;
+  if (frames++ % 2) { if (turning && !document.hidden) turning = drawOrbit(lastOpen); return; }
   // is it taking in sound right now?
   const now = io.ctx ? io.ctx.currentTime : 0, open = listening && (openAt(now) || (!!seg && seg.active));
+  lastOpen = open;
   renderPanel(open);
   if ($('sheet').hidden) return;
   $('level').style.width = Math.max(0, Math.min(1, (levelDb + 70) / 60)) * 100 + '%';
