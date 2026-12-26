@@ -174,33 +174,87 @@ export function genChords(steps, o, h, n) {
   return cells;
 }
 
-// A melody: a one-bar rhythm, a wandering line that lands on chord notes on
-// the strong beats, and (over two bars) the same rhythm answered differently.
-export function genLead(steps, o, h, n, bends) {
-  const want = [3, 5, 8][o.density] + Math.floor(rnd() * 2);
-  const weight = (s) => (s % 4 === 0 ? 3 : s % 2 === 0 ? 2 : 1);
-  const rhythm = new Set([any([0, 0, 2])]);
-  for (let guard = 0; rhythm.size < want && guard < 200; guard++) { const s = Math.floor(rnd() * 16); if (rnd() * 3 < weight(s)) rhythm.add(s); }
-  const order = [...rhythm].sort((a, b) => a - b), cells = empty(steps);
-  let deg = toChord(any([0, 2, 4]), h.prog[0], n), firstBar = [];
-  for (let b = 0; b < steps / 16; b++) order.forEach((s, i) => {
-    const at = b * 16 + s, root = rootAt(h, at), next = i + 1 < order.length ? order[i + 1] : 16;
-    const lastNote = b === steps / 16 - 1 && i === order.length - 1;
-    if (b > 0 && i < order.length / 2) deg = firstBar[i]; // the answer starts the same way
-    else {
-      let move = any([-2, -1, -1, 1, 1, 2, 0]);
-      if (deg + move < -1 || deg + move > n + 3) move = -move; // turn round at the edges of its range
-      deg += move;
-      if (s % 4 === 0 || lastNote) deg = toChord(deg, lastNote ? 0 : root, n);
-    }
-    if (b === 0) firstBar.push(deg);
-    const cell = { v: o.dynamics ? (s % 4 === 0 ? 0.92 : s % 2 === 0 ? 0.74 : 0.56) : 0.85, len: Math.min(4, next - s), deg };
-    if (bends && cell.len >= 2 && chance(0.2)) cell.scoop = any([-1, -2, -2, 2]);
-    if (bends && lastNote && chance(0.5)) cell.fall = any([-3, -5, -12]);
-    cells[at] = cell;
+// ---------- the melody ----------
+// A melody is made from a motif: a few notes of different lengths, with a shape. The loop is cut into
+// two or four segments, and each holds the motif, a variation of it, a second idea, or nothing at all.
+// How each style writes one:
+//   span    the length of a segment, in steps
+//   notes   how many notes the motif has, at each density
+//   lens    the lengths its notes are taken from (in steps)
+//   gap     the chance of a short rest after a note of the motif
+//   starts  where in its segment the motif may begin
+//   forms   what each segment holds: A the motif, a a variation of it, B a second idea, b a variation of that, - nothing
+//   lo, hi  the degrees it stays between (n is added to hi)
+const TUNES = {
+  plain: { span: [8, 8, 16], notes: [[2, 3], [3, 4, 5], [4, 5, 6]], lens: [1, 1, 2, 2, 2, 3, 4], gap: 0.25, starts: [0, 0, 0, 2],
+    forms: { 1: ['A'], 2: ['Aa', 'Aa', 'AB', 'A-'], 4: ['AaAB', 'AaAb', 'ABAb', 'A-a-', 'AaB-', 'A-aB', 'AAaB'] }, lo: -2, hi: 3 },
+  // a short hook, a long rest, and an answer that ends on a long note falling away
+  dubstep: { span: [16], notes: [[2, 3], [2, 3, 4], [3, 4, 5]], lens: [1, 1, 2, 3, 3, 6], gap: 0.3, starts: [0, 0, 6, 10],
+    forms: { 1: ['A'], 2: ['Aa', 'A-', 'AB', 'Aa'] }, lo: 0, hi: 2, vel: [0.95, 0.7], fall: [-12, -12, -24] },
+  // a few notes thrown into the echo, off the beat, and then room
+  dub: { span: [16], notes: [[2, 3], [2, 3, 4], [3, 4, 5]], lens: [1, 1, 2, 2, 3], gap: 0.35, starts: [0, 1, 2, 8, 10],
+    forms: { 1: ['A'], 2: ['A-', 'Aa', 'A-', 'AB'] }, lo: 0, hi: 2, vel: [0.9, 0.7], more: { echo: 0.8 } },
+  // slow: long notes of unequal length, with silences
+  ambient: { span: [16], notes: [[1, 2], [2, 3], [2, 3, 4]], lens: [3, 4, 4, 6, 8, 10], gap: 0.35, starts: [0, 0, 2, 4],
+    forms: { 1: ['A'], 2: ['Aa', 'AB', 'A-', 'Aa'] }, lo: 1, hi: 4, vel: [0.72, 0.66], scoop: 0.4, max: 10 },
+};
+// A motif: [{ s, len, move }], each note's place in the segment, its length, and how far it is from the note before, in degrees.
+function motif(k, T, span) {
+  const notes = [];
+  let s = any(T.starts), dir = any([1, 1, -1]);
+  for (let i = 0; i < k && s < span; i++) {
+    const len = Math.min(any(T.lens), span - s);
+    if (i === Math.ceil(k / 2)) dir = -dir; // up and then down, or down and then up
+    const move = i === 0 ? 0 : chance(0.15) ? 0 : chance(0.2) ? dir * any([3, 4]) : dir * any([1, 1, 2]); // mostly by step, now and then a leap or the same note again
+    notes.push({ s, len, move });
+    s += len + (chance(T.gap) ? any([1, 2, 2]) : 0);
+  }
+  return notes;
+}
+// The motif again, changed in one way.
+function varied(m, span) {
+  const v = m.map((x) => ({ ...x })), last = v[v.length - 1];
+  const how = any(['tail', 'tail', 'turn', 'short', 'long', 'late', 'split', 'same']);
+  if (how === 'tail') { last.move = -last.move || any([-2, 2]); if (v.length > 2) v[v.length - 2].move += any([-1, 1]); } // it ends somewhere else
+  else if (how === 'turn') v.forEach((x) => { x.move = -x.move; }); // upside down
+  else if (how === 'short' && v.length > 2) v.pop(); // its last note left out
+  else if (how === 'long') last.len = Math.max(last.len, Math.min(8, span - last.s)); // its last note held
+  else if (how === 'late' && last.s + last.len + 2 <= span) v.forEach((x) => { x.s += 2; }); // an eighth later
+  else if (how === 'split' && v[0].len >= 2) { const h = Math.floor(v[0].len / 2); v.splice(1, 0, { s: v[0].s + h, len: v[0].len - h, move: 0 }); v[0].len = h; } // its first note struck twice
+  return v;
+}
+function tune(kind, steps, o, h, n, bends) {
+  const T = TUNES[kind], span = Math.min(steps, any(T.span)), segs = steps / span, form = any(T.forms[segs] || T.forms[2]);
+  const k = any(T.notes[o.density]), A = motif(k, T, span), B = motif(Math.max(2, k + any([-1, 0, 1])), T, span);
+  const lo = T.lo, hi = n + T.hi, home = toChord(any([0, 2, 4, n]), h.prog[0], n), other = home + any([-2, 2, 3]);
+  const cells = empty(steps), [strong, weak] = T.vel || [0.92, 0.6];
+  let lastAt = -1;
+  [...form].forEach((f, g) => {
+    if (f === '-') return;
+    const idea = f === 'A' ? A : f === 'B' ? B : varied(f === 'a' ? A : B, span);
+    let deg = (f === 'A' || f === 'a' ? home : other) + (f === 'a' || f === 'b' ? any([0, 0, 1, -1, 2]) : 0); // a variation may start a step or two away
+    idea.forEach((x, i) => {
+      const at = g * span + x.s;
+      if (at >= steps) return;
+      deg += x.move;
+      if (deg < lo || deg > hi) deg -= 2 * x.move; // turn round at the edges of its range
+      deg = Math.max(lo, Math.min(hi, deg));
+      if (x.s % 4 === 0 && x.len >= 2) deg = toChord(deg, rootAt(h, at), n); // a long note on a beat belongs to the chord
+      const cell = { v: o.dynamics ? (i === 0 ? strong : x.s % 4 === 0 ? (strong + weak) / 2 + 0.05 : x.s % 2 === 0 ? (strong + weak) / 2 : weak) : 0.85, len: Math.min(x.len, T.max || 6), deg, ...T.more };
+      if (bends && x.len >= 2 && chance(T.scoop || 0.15)) cell.scoop = any([-1, -2, -2, 2]);
+      cells[at] = cell;
+      lastAt = Math.max(lastAt, at);
+    });
   });
+  if (lastAt >= 0) { // the last note comes home, and may fall away
+    const c = cells[lastAt];
+    c.deg = toChord(c.deg, rootAt(h, 0), n);
+    c.len = Math.max(c.len, Math.min(T.max || 6, 4, steps - lastAt));
+    if (bends && chance(T.fall ? 0.8 : 0.4)) c.fall = any(T.fall || [-3, -5, -12]);
+  }
   return cells;
 }
+export function genLead(steps, o, h, n, bends) { return tune('plain', steps, o, h, n, bends); }
 
 // A sung tune ([{ t, dur, midi }]) laid onto the grid: its rhythm stretched
 // to the nearest sensible length, its notes moved onto the scale.
@@ -277,17 +331,7 @@ export const STYLE_GEN = {
       let prev = null;
       return bars(steps, (b) => new Map(where.map((s) => [s, hit(0.6, 1, { degs: (prev = voicing(shape, rootAt(h, b * 16 + s), n, prev)) })])));
     },
-    lead(steps, o, h, n, bends) {
-      const where = any([[0, 3], [6, 7], [10, 11, 12], [14], [0, 6, 7]]), cells = empty(steps);
-      let deg = n + any([0, 2, 4]);
-      for (let b = 0; b < steps / 16; b++) where.forEach((s, i) => {
-        deg = toChord(deg + any([-2, -1, 1, 2]), rootAt(h, b * 16 + s), n);
-        const last = i === where.length - 1, cell = hit(last ? 0.95 : 0.7, last ? 4 : 1, { deg });
-        if (bends && last) cell.fall = any([-12, -12, -24]);
-        cells[b * 16 + s] = cell;
-      });
-      return cells;
-    },
+    lead(steps, o, h, n, bends) { return tune('dubstep', steps, o, h, n, bends); },
   },
   // Dub: reggae. The kick and rim land together on the third beat, the chords chop the off-beats, the bass
   // plays a short tune and then leaves room, and a few notes of melody are thrown into the echo.
@@ -330,14 +374,7 @@ export const STYLE_GEN = {
         return m;
       });
     },
-    lead(steps, o, h, n) {
-      const where = any([[0, 2, 3], [0, 3], [1, 2, 4], [0, 1, 3, 6], [8, 10, 11]]), steps0 = where.map(() => any([0, 2, 4, 2, -1]));
-      const cells = empty(steps);
-      for (let b = 0; b < steps / 16; b++) where.forEach((s, i) => {
-        cells[b * 16 + s] = hit(i === 0 ? 0.9 : 0.7, i === where.length - 1 ? 2 : 1, { deg: toChord(n + steps0[i], rootAt(h, b * 16 + s), n), echo: 0.8 });
-      });
-      return cells;
-    },
+    lead(steps, o, h, n, bends) { return tune('dub', steps, o, h, n, bends); },
   },
   // Ambient: no beat to speak of. Soft irregular ticks in a figure that repeats, long chords and bass notes
   // that swell in, and a slow melody up high.
@@ -359,18 +396,7 @@ export const STYLE_GEN = {
       let prev = null;
       return perChord(steps, h, (root) => hit(0.62, Math.min(16, h.seg), { degs: (prev = voicing(shape, root, n, prev)), roll: 0.09 }));
     },
-    lead(steps, o, h, n, bends) {
-      const where = any([[0, 6], [2, 10], [0, 5, 10], [4, 12], [0, 8]]), cells = empty(steps);
-      let deg = n + any([0, 2, 4]);
-      for (let b = 0; b < steps / 16; b++) where.forEach((s, i) => {
-        deg += any([1, -1, 2, -2, 4, -3]);
-        deg = toChord(Math.max(2, Math.min(n + 6, deg)), rootAt(h, b * 16 + s), n);
-        const cell = hit(0.7, Math.min(8, (i + 1 < where.length ? where[i + 1] : 16) - s), { deg });
-        if (bends && chance(0.5)) cell.scoop = -2;
-        cells[b * 16 + s] = cell;
-      });
-      return cells;
-    },
+    lead(steps, o, h, n, bends) { return tune('ambient', steps, o, h, n, bends); },
   },
   // Minimal: a steady pulse, a short figure of notes going round against the bar, chords repeated in a swell.
   // What changes it over time is in looper.js: the figure gains notes and slips a step at a time.

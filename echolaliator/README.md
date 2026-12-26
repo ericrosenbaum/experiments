@@ -197,10 +197,9 @@ in pitch, and an unpitched melody takes its pieces in turn. Chords need a
 piece with a held note in it and play a little of what surrounds that note.
 
 **Keeping the recording recognisable (looper).** Notes are moved by octaves
-to sit within half an octave of the pitch a piece was recorded at; a melody
-note within a semitone, or more than a major third away, is played unshifted
-(a bass sound recorded high comes down one octave), and most melody notes are written
-onto pitches the sound was recorded at. Every hit plays more of the recording
+to sit within half an octave of the pitch a piece was recorded at (a melody
+note within a fifth, so that a tune keeps its shape; a bass sound recorded
+high comes down one octave). Every hit plays more of the recording
 than it needs: drums run on past their attack, bass and melody notes run on
 into whatever came next, and a chord starts at the sound's own attack and
 rings on after its held note.
@@ -219,7 +218,7 @@ chords, and a new sound and pattern for every part), the round play/pause
 button, and a start-again button (throws away every sound, puts the settings
 back and records a first sound); bars for the loop's level; a wide Record
 pad; eight pads for what it can be playing and a wide Build + drop pad; and
-the style button. Each pad has a lamp: lit for what is happening now,
+the style menu. Each pad has a lamp: lit for what is happening now,
 blinking on the beat for the last four beats before something it has chosen
 starts. Tapping a pad switches to it at once. The bank, the grid and every
 setting are behind the settings button. Settings are not kept between visits.
@@ -245,8 +244,8 @@ the settings: the phone's own is usually better than a headset's.
 **As an iOS app (looper).** `ios/` holds a native shell for the looper, so it
 can play with the screen locked: see `ios/README.md`.
 
-**Styles (looper).** The style button steps through five, and with "Style
-changes by itself" on it moves on now and then (the button's lamp blinks
+**Styles (looper).** The style menu offers five, and with "Style
+changes by itself" on it moves on now and then (its lamp blinks
 first). A style is a tempo, its own pattern writers (`STYLE_GEN` in
 `pattern.js`) and a treatment for each part (`STYLES` in `looper.js`, effects
 in `fx.js`):

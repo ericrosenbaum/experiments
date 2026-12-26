@@ -212,12 +212,6 @@ function write(t, how) {
   else if (how && how.tune) { t.cells = G.leadFromTune(how.tune, steps, stepDur(), keyMidi(60), scale()); t.tuneOf = how.from; }
   else {
     t.cells = G.genLead(steps, feel(), harmony, n, S.bends); t.tuneOf = null;
-    // most of its notes are moved onto pitches its sound was recorded at
-    const own = t.sounds.filter((c) => c.pitch != null).map((c) => G.semisToDeg(scale(), c.pitch - keyMidi(c.pitch)));
-    for (const c of t.cells) if (c && own.length && chance(0.6)) {
-      const d = own.map((o) => o + n * Math.round((c.deg - o) / n)).sort((x, y) => Math.abs(x - c.deg) - Math.abs(y - c.deg))[0];
-      if (Math.abs(d - c.deg) <= 2) c.deg = d;
-    }
   }
   if (!(how && how.tune)) spare(t);
   t.flash = performance.now();
@@ -612,39 +606,120 @@ function stopTime(asked) {
   if (asked || !GAP_LOOPS[S.gaps]) say(`Stop-time: ${what}${loops > 1 ? ', twice' : ''}.`);
 }
 
-// Build and drop. The build: everything stops but a snare roll that doubles
-// up and climbs, a melody rising under it, and the bottom of the sound being
-// taken away; then two steps of nothing. The drop: everyone back at once, the
-// bass tripled, distorted, wobbling and starting with a dive. It ends in a breakdown.
-const WUBS = [2, 1, 4, 4 / 3, 2, 8];
+// Build + drop. The build takes everyone out and winds something up, with the whole mix swept by a
+// filter; then a short silence; then the drop, everyone back with the bass tripled, distorted and
+// wobbling. There are several builds and several drops, chosen separately. It ends in a breakdown.
+//
+// The wobble's rates, as steps to a cycle, one for each step the note starts on.
+const WUBS = {
+  mixed: [2, 1, 4, 4 / 3, 2, 8],
+  growl: [8, 8, 4, 8, 4, 4, 8, 2],
+  fast: [1, 1, 2, 1, 4 / 3, 1, 2, 2 / 3],
+  triplet: [4 / 3, 4 / 3, 8 / 3, 4 / 3, 2 / 3, 4 / 3],
+};
+// Each writes its one-off notes from step B for `len` steps (the last `gap` of them stay empty); f is how far through, 0 to 1.
+const BUILDS = [
+  { id: 'roll', what: 'a snare roll that doubles and climbs', run(B, len, gap, n) {
+    for (let i = 0; i < len - gap; i++) {
+      const f = i / len, every = f < 0.5 ? 4 : f < 0.75 ? 2 : 1;
+      if (i % every === 0 && live(T.snare)) T.snare.once.set(B + i, { v: 0.35 + 0.65 * f, len: 1, up: Math.round(f * 7), ev: true, ...(f > 0.85 ? { then: { v: 0.9 } } : {}) });
+      if (i % 4 === 0 && f < 0.75 && live(T.kick)) T.kick.once.set(B + i, { v: 0.9, len: 2, ev: true });
+      if (i % 2 === 0 && live(T.lead)) T.lead.once.set(B + i, { v: 0.4 + 0.5 * f, len: 2, deg: Math.floor(f * (n + 3)), scoop: -2, ev: true });
+    }
+  } },
+  { id: 'kicks', what: 'the kick doubling and doubling again', run(B, len, gap, n) {
+    for (let i = 0; i < len - gap; i++) {
+      const f = i / len, every = f < 0.4 ? 4 : f < 0.7 ? 2 : 1;
+      if (i % every === 0 && live(T.kick)) T.kick.once.set(B + i, { v: 0.6 + 0.4 * f, len: 1, up: f > 0.7 ? Math.round((f - 0.7) * 20) : 0, ev: true, ...(f > 0.9 ? { then: { v: 1 } } : {}) });
+      if (i % 8 === 4 && live(T.snare)) T.snare.once.set(B + i, { v: 0.8, len: 2, ev: true });
+      if (i % 2 === 1 && f > 0.4 && live(T.hat)) T.hat.once.set(B + i, { v: 0.3 + 0.6 * f, len: 1, ev: true });
+      if (i % 8 === 0 && live(T.chord)) T.chord.once.set(B + i, { v: 0.5 + 0.4 * f, len: 3, degs: [0, 2, 4].map((d) => d + Math.floor(f * 4)), ev: true });
+    }
+  } },
+  { id: 'climb', what: 'the melody climbing in a rhythm that tightens, over off-beat hats', run(B, len, gap, n) {
+    const figure = any([[0, 3, 6], [0, 2, 3, 6], [0, 3, 4, 6, 7]]);
+    for (let i = 0; i < len - gap; i++) {
+      const f = i / len, bar = Math.floor(i / 8), on = f > 0.75 ? true : figure.includes(i % 8);
+      if (on && live(T.lead)) T.lead.once.set(B + i, { v: 0.5 + 0.45 * f, len: f > 0.75 ? 1 : 2, deg: bar + (figure.indexOf(i % 8) % 3), ev: true, ...(f > 0.75 ? { then: { v: 0.8, deg: bar + 1 } } : {}) });
+      if (i % 4 === 2 && live(T.hat)) T.hat.once.set(B + i, { v: 0.5 + 0.4 * f, len: 1, ev: true });
+      if (i % 16 === 0 && live(T.kick)) T.kick.once.set(B + i, { v: 1, len: 3, ev: true });
+      if (f > 0.75 && i % 2 === 0 && live(T.snare)) T.snare.once.set(B + i, { v: 0.5 + 0.5 * f, len: 1, ev: true });
+    }
+  } },
+  { id: 'claps', what: 'held chords, and claps closing in', run(B, len, gap, n) {
+    let i = 0, step = 8;
+    while (i < len - gap) { // each clap comes sooner than the one before
+      const f = i / len;
+      if (live(T.snare)) T.snare.once.set(B + i, { v: 0.5 + 0.5 * f, len: 1, up: Math.round(f * 5), ev: true });
+      else if (live(T.hat)) T.hat.once.set(B + i, { v: 0.5 + 0.5 * f, len: 1, ev: true });
+      step = Math.max(1, f < 0.35 ? 8 : f < 0.6 ? 4 : f < 0.8 ? 2 : 1);
+      i += step;
+    }
+    for (let j = 0; j < len - gap; j += 16) {
+      const f = j / len;
+      if (live(T.chord)) T.chord.once.set(B + j, { v: 0.55 + 0.4 * f, len: Math.min(14, len - gap - j), degs: [0, 2, 4].map((d) => d + Math.round(f * 3)), ev: true });
+      if (live(T.bass)) T.bass.once.set(B + j, { v: 0.7, len: Math.min(12, len - gap - j), deg: 0, scoop: -2, ev: true });
+    }
+  } },
+];
+// Each sets up the drop at step D, which lasts until E. `e` is the event.
+const DROPS = [
+  { id: 'wobble', what: 'everyone, and the bass wobbling', run(e, D) {
+    e.wub = WUBS.mixed;
+  } },
+  { id: 'growl', what: 'everyone, over a slow growling bass', run(e, D) {
+    e.wub = WUBS.growl;
+    for (let i = 0; D + i < e.end; i += 16) if (live(T.bass)) T.bass.once.set(D + i, { v: 1, len: 14, deg: G.rootAt(harmony, i % steps), wub: i % 32 ? 4 : 8, ...(i ? { scoop: -3 } : { fall: -24 }), ev: true });
+  } },
+  { id: 'fakeout', what: 'the kick and a fast wobbling bass alone for a bar, then everyone', run(e, D) {
+    e.wub = WUBS.fast;
+    e.off = new Set(TRACKS.map((t) => t.id).filter((id) => id !== 'kick' && id !== 'bass'));
+    at(D + 16, (e) => { e.off = new Set(); if (live(T.snare)) T.snare.once.set(D + 16, { v: 1, len: 2, ev: true }); });
+  } },
+  { id: 'trade', what: 'the band and the bass taking it in turns, half a bar each', run(e, D) {
+    e.wub = WUBS.triplet;
+    const band = new Set(['bass']), alone = new Set(TRACKS.map((t) => t.id).filter((id) => id !== 'bass' && id !== 'kick'));
+    for (let i = 0; D + i < e.end; i += 8) {
+      const solo = i % 16 === 8;
+      at(D + i, (e) => { e.off = solo ? alone : i % 32 === 0 ? new Set() : band; });
+      if (solo && live(T.bass)) T.bass.once.set(D + i, { v: 1, len: 7, deg: G.rootAt(harmony, i % steps) + (i % 32 === 8 ? 0 : 2), wub: i % 32 === 8 ? 2 : 4 / 3, scoop: i % 32 === 8 ? 0 : -5, ev: true });
+    }
+  } },
+  { id: 'stabs', what: 'everyone, and the bass in short wobbling stabs', run(e, D) {
+    e.wub = WUBS.mixed;
+    const where = any([[0, 3, 6, 10, 12], [0, 6, 8, 11, 14], [0, 2, 3, 8, 10, 11]]);
+    at(D, (e) => { e.off = new Set(['bass']); });
+    for (let i = 0; D + i < e.end; i += 16) where.forEach((s, k) => {
+      if (D + i + s < e.end && live(T.bass)) T.bass.once.set(D + i + s, { v: k ? 0.85 : 1, len: Math.min(2, (where[k + 1] ?? 16) - s), deg: G.rootAt(harmony, (i + s) % steps) + (k === where.length - 1 ? 4 : 0), wub: WUBS.fast[(i / 16 + k) % WUBS.fast.length] * 2, ev: true });
+    });
+  } },
+];
+let lastBuild = null, lastDrop = null;
 function drop(asked) {
   const act = TRACKS.filter(live);
   if (act.length < 2) return 'A drop needs more parts playing.';
   const B = startAt(asked), n = scale().length, loops = steps === 16 ? 4 : 2;
   let D = nextLoop();
   while (D - B < (asked ? 16 : 32)) D += steps;
-  const len = D - B, E = D + loops * steps;
-  begin({ name: 'drop', undo: () => { if (fx) fx.settle(); } });
-  for (let i = 0; i < len - 2; i++) {
-    const f = i / len, every = f < 0.5 ? 4 : f < 0.75 ? 2 : 1;
-    if (i % every === 0 && live(T.snare)) T.snare.once.set(B + i, { v: 0.35 + 0.65 * f, len: 1, up: Math.round(f * 7), ev: true, ...(f > 0.85 ? { then: { v: 0.9 } } : {}) });
-    if (i % 4 === 0 && f < 0.75 && live(T.kick)) T.kick.once.set(B + i, { v: 0.9, len: 2, ev: true });
-    if (i % 2 === 0 && live(T.lead)) T.lead.once.set(B + i, { v: 0.4 + 0.5 * f, len: 2, deg: Math.floor(f * (n + 3)), scoop: -2, ev: true });
-  }
+  const len = D - B, E = D + loops * steps, gap = any([2, 2, 4]); // steps of nothing before the drop
+  const build = any(BUILDS.filter((x) => x !== lastBuild)), kind = any(DROPS.filter((x) => x !== lastDrop)); // never the same twice running
+  lastBuild = build; lastDrop = kind;
+  begin({ name: 'drop', end: E, undo: () => { if (fx) fx.settle(); } });
+  build.run(B, len, gap, n);
   at(B, (e) => {
     e.off = ALL();
-    e.cutAt = D - 2;
+    e.cutAt = D - gap;
     FX().rise(nextTime, nextTime + len * stepDur());
-    say('Building up to a drop.');
+    say(`Building up to a drop: ${build.what}.`);
   });
   at(D, (e) => {
     e.off = new Set();
     e.cutAt = 0;
-    e.wub = true;
     const root = G.rootAt(harmony, 0);
     if (live(T.kick)) T.kick.once.set(D, { v: 1, len: 2, ev: true });
-    if (live(T.bass)) T.bass.once.set(D, { v: 1, len: 8, deg: root, wub: 1, fall: -24, ev: true });
-    say(`The drop: everyone, and the bass wobbling, for ${loops} loops.`);
+    if (live(T.bass) && !T.bass.once.has(D)) T.bass.once.set(D, { v: 1, len: 8, deg: root, wub: 1, fall: -24, ev: true });
+    kind.run(e, D);
+    say(`The drop: ${kind.what}, for ${loops} loops.`);
   });
   at(E, () => { say('Out of the drop.'); breakdown(false); });
 }
@@ -815,6 +890,7 @@ const keyMidi = (near) => (keyPc == null ? near : near + ((((keyPc - near) % 12)
 // the weight is; the snare and the hat lean apart; the notes of a chord are spread across; the
 // melody wanders slowly from one side to the other. A sound placed to one side is spread over two
 // speakers at less than full level in each, so it is turned up a little to stay as loud as it was.
+const LEAD_REACH = 7; // semitones the melody may shift a sound, up or down
 const PAN = { snare: -0.2, hat: 0.4 }, SPREAD = 0.55, WANDER = 0.4, PANNED = 1.3;
 function sound(t, cell, when, n) {
   const sd = stepDur();
@@ -826,7 +902,7 @@ function sound(t, cell, when, n) {
   const room = ev && ev.cutAt > n ? (ev.cutAt - n) * sd : Infinity; // nothing rings on into a silence that is coming
   // how the style treats this part (see STYLES), and where the sound goes
   const F = STYLE.fx[t.id] || NONE, X = FX(), level = F.gain || 1;
-  const wub = t.id === 'bass' ? cell.wub || (ev && ev.wub ? WUBS[n % WUBS.length] : 0) : 0;
+  const wub = t.id === 'bass' ? cell.wub || (ev && ev.wub ? ev.wub[n % ev.wub.length] : 0) : 0;
   const echo = cell.echo ?? F.echo, verb = cell.verb ?? F.verb, thick = wub ? 3 : F.thick;
   const route = { to: F.drive || wub ? X.drive : X.dry, sends: echo || verb ? [...(echo ? [[X.echo, echo]] : []), ...(verb ? [[X.verb, verb]] : [])] : null };
   if (F.att) route.att = F.att;
@@ -875,7 +951,10 @@ function sound(t, cell, when, n) {
     let target = keyMidi(base) + G.degToSemis(scale(), deg) + (cell.semi || 0);
     // Sounds stay near where they were recorded. The note is moved by octaves until it is within
     // half an octave of a piece's pitch, and the piece that then needs the least shifting plays it.
-    const near = (own) => own + ((((target - own + 6) % 12) + 12) % 12) - 6;
+    // The melody is allowed further: up to a fifth either way before a note changes octave, so that
+    // a tune keeps its shape.
+    const reach = t.id === 'lead' ? LEAD_REACH : 6;
+    const near = (own) => { let x = target; while (x - own > reach) x -= 12; while (own - x > reach) x += 12; return x; };
     const shift = (x) => Math.abs(near(x.pitch) - x.pitch);
     let c = main;
     if (!cell.cut && t.sounds.length > 1) {
@@ -889,9 +968,8 @@ function sound(t, cell, when, n) {
     const own = c.pitch != null ? c.pitch : keyMidi(60);
     target = near(own);
     if (t.id === 'lead') {
-      // within a semitone, or more than a major third away: played just as it was recorded
-      // (a note of a solo that is meant to be outside the key keeps its shift)
-      if (Math.abs(target - own) <= 1 || (Math.abs(target - own) > 4 && !cell.semi)) target = own;
+      // less than a third of a semitone away: played just as it was recorded
+      if (Math.abs(target - own) < 0.34) target = own;
     } else if (own > 57) target -= 12; // a bass sound recorded high comes down one octave, and no more
     const rate = Math.max(0.25, Math.min(4, 2 ** ((target - own) / 12)));
     // More of the recording than the note strictly needs. A chord starts at the sound's own attack
@@ -948,7 +1026,7 @@ function setStyle(st) {
   renderStyle();
   if (st.id === 'minimal' && playing) breakdown(true, [T.hat, T.lead]); // it starts with two parts and the rest come in one by one
 }
-const renderStyle = () => { $('styleName').textContent = STYLE.label; };
+const renderStyle = () => { $('styleMenu').value = STYLE.id; };
 // With `ease` and the loop playing, the tempo gets there over two bars, a little at each step
 // (see tick); otherwise at once.
 const GLIDE = 32; // steps a change of tempo takes
@@ -1480,7 +1558,8 @@ function buildUI() {
     if (listening) $('start').hidden = true;
     else $('startMsg').textContent = lastSaid + ' Tap to try again.';
   };
-  $('style').onclick = () => setStyle(STYLES[(STYLES.indexOf(STYLE) + 1) % STYLES.length]);
+  $('styleMenu').replaceChildren(...STYLES.map((st) => { const o = el('option', '', st.label); o.value = st.id; return o; }));
+  $('styleMenu').onchange = (e) => { const st = STYLES.find((x) => x.id === e.target.value); if (st && st !== STYLE) setStyle(st); };
   $('shuffle').onclick = shuffle;
   $('reset').onclick = reset;
   $('openSettings').onclick = () => settings(true);
