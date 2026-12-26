@@ -838,7 +838,7 @@ function sound(t, cell, when, n) {
   if (t.drum) {
     const c = cell.cut || (cell.v < 0.5 && t.sounds.length > 1 ? t.sounds[1 + ((n % steps) % (t.sounds.length - 1))] : t.sounds[0]), rate = 2 ** ((t.shift + (cell.up || 0)) / 12); // quiet hits use the other pieces
     const max = t.id === 'hat' ? 0.16 : t.id === 'kick' ? 0.45 : 0.4; // long enough to take in what follows the attack
-    seen(t, c, when, 0.1);
+    seen(c.phrase, c.t, when, Math.min((c.phrase.duration - c.t) / rate, max, room), rate);
     const side = PAN[t.id] ? PAN[t.id] * (cell.v < 0.5 && t.id === 'hat' ? -1 : 1) : 0; // the hat's quiet hits answer from the other side
     io.play({ ...route, ...(side ? { pan: { at: side } } : null), buffer: c.phrase.buffer, when, offset: c.t, dur: Math.min((c.phrase.duration - c.t) / rate, max, room), gain: (c.punch || c.gain) * cell.v ** 1.6 * (t.id === 'hat' ? 0.5 : 1) * level * (side ? PANNED : 1), rate, decay: true });
     return;
@@ -849,8 +849,9 @@ function sound(t, cell, when, n) {
     const c = cell.cut || t.sounds[0], own = c.pitch != null ? c.pitch : keyMidi(60), k = cell.degs.length;
     const semis = cell.degs.map((d) => keyMidi(own) + G.degToSemis(scale(), d));
     const lift = 12 * Math.round((own - semis.reduce((a, b) => a + b, 0) / k) / 12);
-    seen(t, c, when, Math.min(Math.max(cell.len * sd, 0.5), room));
     const from = c.held.t - c.t > 0.4 ? c.held.t - 0.3 : c.t, end = c.held.t + c.held.dur + 0.6; // from its own attack, ringing on after the held note
+    if (held) seen(c.phrase, c.held.t, when, Math.min(Math.max(cell.len * sd, 0.5), room), 1, { from: c.held.t, span: Math.max(0.05, c.held.dur) });
+    else seen(c.phrase, from, when, Math.min(end - from, Math.max(cell.len * sd * 1.8, 0.5), room));
     semis.forEach((x, i) => {
       let target = x + lift;
       while (target - own > 12) target -= 12;
@@ -898,7 +899,8 @@ function sound(t, cell, when, n) {
     const from = c.t, end = c.phrase.duration, want = cell.len * sd * (cell.len >= 2 ? 1.7 : 1.25);
     const long = held && want > (end - from) / rate; // longer than the recording goes on: go round its held part
     const len = long ? Math.min(cell.len * sd, room) : Math.min((end - from) / rate, want, room);
-    seen(t, c, when, Math.min(len, cell.len * sd * 1.25));
+    if (long) seen(c.phrase, c.t, when, len, rate, c.held ? { from: c.held.t, span: Math.max(0.05, c.held.dur) } : { from: c.t, span: Math.max(0.05, c.dur * 0.6) });
+    else seen(c.phrase, from, when, len, rate);
     io.play({
       ...route, ...(F.shape ? shaped(t.id, len, cell.v, n) : null), ...(long ? { ...sustain(c), offset: 0 } : { buffer: c.phrase.buffer, offset: from }), when, rate,
       dur: len,
@@ -908,14 +910,15 @@ function sound(t, cell, when, n) {
     });
   });
 }
-// For the picture of the bank on the front panel: this piece is about to sound.
-function seen(t, cut, when, dur) {
-  if (!HARNESS) orbit.note({ cut, when, dur });
+// For the picture of the bank on the front panel: this recording is about to sound from `pos` seconds in, at this
+// speed (backwards if it is less than 0), for `dur` seconds; `round` if it goes round a stretch of itself (see sustain).
+function seen(p, pos, when, dur, rate = 1, round = null) {
+  if (!HARNESS) orbit.note({ p, pos, when, dur, rate, round });
 }
 // One piece of a recording played by an event (the sample event), forwards or backwards.
 function shot(sh, when) {
   const p = sh.p, sd = stepDur(), rate = sh.rate || 1, dur = sh.dur ?? sh.len * sd;
-  for (const c of p.cuts) if (c.t < sh.at + dur * rate && c.t + c.dur > sh.at) seen(null, c, when + (sh.delay || 0) * sd, dur);
+  seen(p, sh.rev ? sh.at + dur * rate : sh.at, when + (sh.delay || 0) * sd, dur, sh.rev ? -rate : rate);
   let buffer = p.buffer, offset = sh.at;
   if (sh.rev) {
     if (!p.rev) { p.rev = io.ctx.createBuffer(1, p.buffer.length, io.sr); p.rev.copyToChannel(Float32Array.from(p.buffer.getChannelData(0)).reverse(), 0); }
@@ -1415,7 +1418,7 @@ function renderPanel(open) {
 // The bank round the play button (orbit.js), and the tip that is there until it has a sound in it.
 function renderOrbit(open) {
   const t = io.ctx ? io.ctx.currentTime - (io.ctx.outputLatency || 0) : 0;
-  const used = new Set(TRACKS.flatMap((x) => (live(x) ? x.sounds : [])));
+  const used = new Set(TRACKS.flatMap((x) => (live(x) ? x.sounds.map((c) => c.phrase) : [])));
   orbit.draw({ bank, used, t, open, hot: !!seg && seg.active, level: Math.max(0, Math.min(1, (levelDb + 62) / 50)), aud: heard && { p: heard.p, t: io.ctx.currentTime - heard.t0 } });
   show('intro', !bank.length, (v) => { $('intro').hidden = !v; $('outBars').hidden = v; });
 }
@@ -1423,14 +1426,10 @@ function renderOrbit(open) {
 function togglePart(t) {
   if (t.drum) t.mute = !t.mute; else { S[t.id] = !S[t.id]; renderControls(); }
 }
-// A tap on a shape: that slice is heard by itself.
+// A tap on a ring: that recording is heard by itself (a tap anywhere stops it: see hush).
 function tapOrbit(e) {
-  const r = $('orbit').getBoundingClientRect(), c = orbit.at(e.clientX - r.left, e.clientY - r.top);
-  if (!c) return;
-  io.ensure();
-  const p = c.phrase, when = io.ctx.currentTime + 0.02, dur = Math.min(p.duration - c.t, Math.max(c.dur, 0.25));
-  io.play({ buffer: p.buffer, when, offset: c.t, dur, gain: c.gain * 0.8 });
-  orbit.note({ cut: c, when, dur });
+  const r = $('orbit').getBoundingClientRect(), p = orbit.at(e.clientX - r.left, e.clientY - r.top);
+  if (p && stopped !== p) audition(p);
 }
 // Change everything but the sounds and the settings: new chords, a new sound
 // and a new pattern for every part, and whatever it happens to be doing.
